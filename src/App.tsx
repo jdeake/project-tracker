@@ -220,11 +220,15 @@ function getNodeKind(id: string): 'task' | 'block' | 'phase' | 'other' {
 }
 
 function stopKey(e: React.KeyboardEvent | React.MouseEvent) {
+  // Only stop bubbling. Never stopImmediatePropagation — that kills typing in Electron.
   e.stopPropagation();
-  // Also stop capture-phase so React Flow can't steal the key
-  if ('nativeEvent' in e && e.nativeEvent) {
-    e.nativeEvent.stopImmediatePropagation?.();
-  }
+}
+
+// Explicitly focus the element on mousedown so Electron actually routes keys to it
+function focusAndStop(e: React.MouseEvent) {
+  e.stopPropagation();
+  const el = e.currentTarget as HTMLElement;
+  if (el && typeof el.focus === 'function') el.focus();
 }
 
 export default function App() {
@@ -905,6 +909,15 @@ export default function App() {
   const workDays = nextWorkDays(5);
 
   const { minDate, maxDate, totalDays, dayLabels } = useMemo(() => {
+    // Daily and Weekly views stay locked to today + next 5 working days
+    if (swimMode === 'daily' || swimMode === 'weekly') {
+      const start = todayStr();
+      const end = nextWorkDays(5).slice(-1)[0] || addWorkingDays(start, 5);
+      const allDays = getDaysInRange(start, end);
+      const total = Math.max(daysBetween(start, end), 1);
+      return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
+    }
+    // Package / full project view: slide with the actual task range
     const all = filteredScheduled;
     if (all.length === 0) {
       const t = todayStr();
@@ -913,12 +926,11 @@ export default function App() {
     const min = all.reduce((m, t) => (t.start < m ? t.start : m), all[0].start);
     const max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
     const total = Math.max(daysBetween(min, max), 1);
-    // Always show intermediate dates, spaced so labels don't overlap
     const allDays = getDaysInRange(min, max);
     const step = total <= 14 ? 1 : total <= 40 ? 2 : total <= 90 ? 5 : 10;
     const labels = allDays.filter((_, i) => i % step === 0 || i === allDays.length - 1);
     return { minDate: min, maxDate: max, totalDays: total, dayLabels: labels };
-  }, [filteredScheduled]);
+  }, [filteredScheduled, swimMode]);
 
   const tabStyle = (active: boolean) => ({
     background: active ? '#4a6cf7' : undefined,
@@ -1027,6 +1039,12 @@ export default function App() {
                 deleteKeyCode={null}
                 selectionKeyCode={null}
                 multiSelectionKeyCode={null}
+                onKeyDown={(e) => {
+                  const tag = (e.target as HTMLElement)?.tagName;
+                  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+                    e.stopPropagation();
+                  }
+                }}
                 {...({} as any)}
               >
                 <Background />
@@ -1041,7 +1059,7 @@ export default function App() {
                 <input
                   value={selectedNode.data.label}
                   onChange={(e) => renameNode(selectedId, e.target.value)}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: '100%', margin: '4px 0 12px' }}
                 />
@@ -1054,7 +1072,7 @@ export default function App() {
                       max="100"
                       value={selectedNode.data.percentComplete ?? 0}
                       onChange={(e) => setPercent(selectedId, Number(e.target.value))}
-                      onMouseDown={stopKey}
+                      onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
@@ -1065,7 +1083,7 @@ export default function App() {
                     <textarea
                       value={selectedNode.data.notes || ''}
                       onChange={(e) => setNotes(selectedId, e.target.value)}
-                      onMouseDown={stopKey}
+                      onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="Status notes..."
                       style={{ width: '100%', height: 80, margin: '4px 0 12px', resize: 'vertical' }}
@@ -1081,7 +1099,7 @@ export default function App() {
                         const v = e.target.value;
                         setAllocation(selectedId, v === '' ? undefined : Math.max(1, Math.min(100, Number(v))) / 100);
                       }}
-                      onMouseDown={stopKey}
+                      onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder={`default ${Math.round((people.find((p) => p.id === getEffectivePerson(selectedId))?.defaultAllocation ?? 1) * 100)}%`}
                       style={{ width: '100%', margin: '4px 0 12px' }}
@@ -1089,7 +1107,7 @@ export default function App() {
                   </>
                 )}
                 <label>Assign Person</label>
-                <select value={selectedNode.data.personId || ''} onChange={(e) => assignPerson(selectedId, e.target.value || undefined)} style={{ width: '100%', margin: '4px 0 8px' }}>
+                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={selectedNode.data.personId || ''} onChange={(e) => assignPerson(selectedId, e.target.value || undefined)} style={{ width: '100%', margin: '4px 0 8px' }}>
                   <option value="">— none —</option>
                   {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
@@ -1145,11 +1163,11 @@ export default function App() {
               <button onClick={() => setSwimMode('package')} style={{ fontWeight: swimMode === 'package' ? 'bold' : 'normal' }}>Whole Package</button>
               <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Today)</button>
               <button onClick={() => setSwimMode('weekly')} style={{ fontWeight: swimMode === 'weekly' ? 'bold' : 'normal' }}>Weekly (Next 5 Work Days)</button>
-              <select value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select value={filterPhase} onChange={(e) => setFilterPhase(e.target.value)}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPhase} onChange={(e) => setFilterPhase(e.target.value)}>
                 <option value="">All Phases</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
@@ -1295,6 +1313,9 @@ export default function App() {
                   <div>
                     <label style={{ fontSize: 12, display: 'block' }}>Assign Person</label>
                     <select
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      onClick={(e) => e.stopPropagation()}
                       value={nodes.find((n) => n.id === selectedId)?.data.personId || ''}
                       onChange={(e) => assignPerson(selectedId, e.target.value || undefined)}
                       style={{ minWidth: 140 }}
@@ -1340,21 +1361,21 @@ export default function App() {
             <div style={{ marginBottom: 12, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <button onClick={() => setListMode('current')} style={{ fontWeight: listMode === 'current' ? 'bold' : 'normal', padding: '6px 12px' }}>Current View</button>
               <button onClick={() => setListMode('compare')} style={{ fontWeight: listMode === 'compare' ? 'bold' : 'normal', padding: '6px 12px' }}>Compare Baselines</button>
-              <select value={listFilterPerson} onChange={(e) => setListFilterPerson(e.target.value)}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPerson} onChange={(e) => setListFilterPerson(e.target.value)}>
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select value={listFilterPhase} onChange={(e) => setListFilterPhase(e.target.value)}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPhase} onChange={(e) => setListFilterPhase(e.target.value)}>
                 <option value="">All Phases</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
               {listMode === 'compare' && (
                 <>
-                  <select value={baselineA} onChange={(e) => setBaselineA(e.target.value)}>
+                  <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={baselineA} onChange={(e) => setBaselineA(e.target.value)}>
                     <option value="">— Baseline A —</option>
                     {baselines.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.date})</option>)}
                   </select>
-                  <select value={baselineB} onChange={(e) => setBaselineB(e.target.value)}>
+                  <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={baselineB} onChange={(e) => setBaselineB(e.target.value)}>
                     <option value="">— Baseline B —</option>
                     {baselines.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.date})</option>)}
                   </select>
@@ -1388,6 +1409,9 @@ export default function App() {
                         <td style={{ padding: 6 }}>{t.label}</td>
                         <td style={{ padding: 6 }}>
                           <select
+                            onMouseDown={focusAndStop}
+                            onKeyDown={stopKey}
+                            onClick={(e) => e.stopPropagation()}
                             value={node?.data.personId || ''}
                             onChange={(e) => assignPerson(t.id, e.target.value || undefined)}
                             style={{ width: 120 }}
@@ -1552,7 +1576,7 @@ export default function App() {
                 <input
                   value={tmpl.name}
                   onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x))}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                 />
                 <input
@@ -1582,11 +1606,11 @@ export default function App() {
                 <input
                   value={p.name}
                   onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, name: e.target.value } : x))}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 120 }}
                 />
-                <select value={p.departmentId} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x))}>
+                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={p.departmentId} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x))}>
                   {departments.map((d) => <option key={d.id} value={d.id}>Dept {d.number}</option>)}
                 </select>
                 <input
@@ -1595,7 +1619,7 @@ export default function App() {
                   max="100"
                   value={(p.defaultAllocation * 100).toFixed(0)}
                   onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, defaultAllocation: Number(e.target.value) / 100 } : x))}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 60 }}
                 />
@@ -1617,7 +1641,7 @@ export default function App() {
                 <input
                   value={d.number}
                   onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, number: e.target.value } : x))}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
                 />
@@ -1626,7 +1650,7 @@ export default function App() {
                   type="number"
                   value={d.rate}
                   onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, rate: Number(e.target.value) } : x))}
-                  onMouseDown={stopKey}
+                  onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
                 />
