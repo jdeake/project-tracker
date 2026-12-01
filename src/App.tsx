@@ -69,6 +69,7 @@ type TaskData = {
   templateId?: string;
   notes?: string;
   allocation?: number; // 0-1, overrides person's default for this task
+  instances?: number; // number of identical instances (default 1)
 };
 type ScheduledTask = {
   id: string;
@@ -560,9 +561,11 @@ export default function App() {
       if (ps?.isPred) markers += ' [P]';
       if (ps?.isSucc) markers += ' [S]';
       const hoursStr = n.id.startsWith('task-') && hours != null ? ` (${hours}h)` : '';
+      const inst = n.id.startsWith('task-') ? (n.data.instances ?? 1) : 1;
+      const instStr = inst > 1 ? ` x${inst}` : '';
       const label = person
-        ? `${n.data.label}${hoursStr}${markers}\n(${person.name}) ${pct}%`
-        : `${n.data.label}${hoursStr}${markers}\n${pct}%`;
+        ? `${n.data.label}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
+        : `${n.data.label}${instStr}${hoursStr}${markers}\n${pct}%`;
       return { ...n, data: { ...n.data, label } };
     });
   }, [nodes, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours]);
@@ -577,10 +580,11 @@ export default function App() {
         const person = people.find((p) => p.id === personId);
         if (!rate || !hours || !person) return sum;
         const taskNode = nodes.find((n) => n.id === t.id);
-      const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
-        ? taskNode.data.allocation
-        : (person.defaultAllocation ?? 1);
-      return sum + rate * hours * alloc;
+        const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
+          ? taskNode.data.allocation
+          : (person.defaultAllocation ?? 1);
+        const instances = taskNode?.data.instances ?? 1;
+        return sum + rate * hours * alloc * instances;
       }, 0);
   }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -700,6 +704,14 @@ export default function App() {
     pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, allocation: alloc } } : n))
+    );
+  };
+
+  const setInstances = (nodeId: string, count: number) => {
+    const safe = Math.max(1, Math.floor(count) || 1);
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, instances: safe } } : n))
     );
   };
 
@@ -1102,6 +1114,17 @@ export default function App() {
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder={`default ${Math.round((people.find((p) => p.id === getEffectivePerson(selectedId))?.defaultAllocation ?? 1) * 100)}%`}
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                    <label>Instances (how many of this task)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={selectedNode.data.instances ?? 1}
+                      onChange={(e) => setInstances(selectedId, Number(e.target.value))}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
                   </>
