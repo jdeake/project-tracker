@@ -70,6 +70,7 @@ type TaskData = {
   notes?: string;
   allocation?: number; // 0-1, overrides person's default for this task
   instances?: number; // number of identical instances (default 1)
+  startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
 };
 type ScheduledTask = {
   id: string;
@@ -715,6 +716,13 @@ export default function App() {
     );
   };
 
+  const setStartDate = (nodeId: string, date: string | undefined) => {
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, startDate: date || undefined } } : n))
+    );
+  };
+
   const selectedNode = nodes.find((n) => n.id === selectedId);
 
   const scheduledTasks: ScheduledTask[] = useMemo(() => {
@@ -785,6 +793,11 @@ export default function App() {
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
         let start = personId ? personNext[personId] || todayStr() : todayStr();
+
+        // Honor task-level earliest start date if set
+        if (node.data.startDate && node.data.startDate > start) {
+          start = node.data.startDate;
+        }
 
         while (isWeekend(start)) {
           start = addWorkingDays(start, 1);
@@ -1123,6 +1136,15 @@ export default function App() {
                       step="1"
                       value={selectedNode.data.instances ?? 1}
                       onChange={(e) => setInstances(selectedId, Number(e.target.value))}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                    <label>Earliest Start Date (optional, defaults to now)</label>
+                    <input
+                      type="date"
+                      value={selectedNode.data.startDate || ''}
+                      onChange={(e) => setStartDate(selectedId, e.target.value || undefined)}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
