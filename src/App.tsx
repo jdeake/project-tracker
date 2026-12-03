@@ -780,10 +780,23 @@ export default function App() {
     }
 
     const finishMap: Record<string, string> = {};
+    // Remaining hours available per person per day (key: personId|YYYY-MM-DD)
+    const dayCapacity: Record<string, number> = {};
     const personNext: Record<string, string> = {};
     people.forEach((p) => {
       personNext[p.id] = p.startDate || todayStr();
     });
+
+    const getDayKey = (pid: string, date: string) => `${pid}|${date}`;
+    const getRemaining = (pid: string, date: string, dailyCap: number) => {
+      const k = getDayKey(pid, date);
+      if (dayCapacity[k] === undefined) dayCapacity[k] = dailyCap;
+      return dayCapacity[k];
+    };
+    const consume = (pid: string, date: string, hours: number) => {
+      const k = getDayKey(pid, date);
+      dayCapacity[k] = (dayCapacity[k] ?? 0) - hours;
+    };
 
     const result: ScheduledTask[] = [];
     const done = new Set<string>();
@@ -818,43 +831,65 @@ export default function App() {
 
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
-        let start = personId ? personNext[personId] || todayStr() : todayStr();
+        let cursor = personId ? personNext[personId] || todayStr() : todayStr();
 
         // Honor task-level earliest start date if set
-        if (node.data.startDate && node.data.startDate > start) {
-          start = node.data.startDate;
+        if (node.data.startDate && node.data.startDate > cursor) {
+          cursor = node.data.startDate;
         }
 
-        while (isNonWorkingDay(start)) {
-          start = addWorkingDays(start, 1);
+        while (isNonWorkingDay(cursor)) {
+          cursor = addWorkingDays(cursor, 1);
         }
 
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (pf && pf > start) start = pf; // can start same day predecessor finishes
+          if (pf && pf > cursor) cursor = pf;
         }
 
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
-        const hours = baseHours * instances;
+        let hoursLeft = baseHours * instances;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
-        const workDaysNeeded = Math.max(Math.ceil(hours / (8 * Math.max(alloc, 0.1))), 1);
-        let finish = addWorkingDays(start, workDaysNeeded - 1);
+        const dailyCap = 8 * Math.max(alloc, 0.1);
+
+        // Walk forward day by day, consuming only remaining capacity
+        let start: string | null = null;
+        let finish = cursor;
+        while (hoursLeft > 0.01) {
+          if (isNonWorkingDay(cursor)) {
+            cursor = addWorkingDays(cursor, 1);
+            continue;
+          }
+          const remain = personId ? getRemaining(personId, cursor, dailyCap) : dailyCap;
+          if (remain <= 0.01) {
+            cursor = addWorkingDays(cursor, 1);
+            continue;
+          }
+          if (!start) start = cursor;
+          const use = Math.min(hoursLeft, remain);
+          if (personId) consume(personId, cursor, use);
+          hoursLeft -= use;
+          finish = cursor;
+          if (hoursLeft > 0.01) cursor = addWorkingDays(cursor, 1);
+        }
+        if (!start) start = cursor;
 
         // Incomplete tasks keep pushing forward until 100%
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
         if (pct < 100 && today >= start) {
           const remainingFraction = (100 - pct) / 100;
-          const remainingDays = Math.max(1, Math.ceil(workDaysNeeded * remainingFraction));
+          const remainingHours = (baseHours * instances) * remainingFraction;
+          const remainingDays = Math.max(1, Math.ceil(remainingHours / dailyCap));
           const pushed = addWorkingDays(today, remainingDays - 1);
           if (pushed > finish) finish = pushed;
         }
 
         finishMap[node.id] = finish;
-        if (personId) personNext[personId] = finish; // available same day after finishing
+        if (personId) personNext[personId] = finish; // free again on finish day (remaining capacity)
 
         const displayLabel = node.data.subtitle
           ? `${node.data.label} [${node.data.subtitle}]`
@@ -865,7 +900,7 @@ export default function App() {
           personId,
           start,
           finish,
-          hours,
+          hours: baseHours * instances,
           pct: node.data.percentComplete ?? 0,
         });
         done.add(node.id);
@@ -1316,15 +1351,28 @@ export default function App() {
             </div>
             {people.filter((p) => !filterPerson || p.id === filterPerson).map((p) => {
               const tasks = tasksByPerson[p.id] || [];
+              // Assign sub-lanes so overlapping same-day tasks sit side-by-side / stacked visibly
+              const laneOf: Record<string, number> = {};
+              const lanes: { end: string }[] = [];
+              const sorted = [...tasks].sort((a, b) => a.start.localeCompare(b.start));
+              for (const t of sorted) {
+                let lane = 0;
+                while (lane < lanes.length && lanes[lane].end >= t.start) lane++;
+                if (lane === lanes.length) lanes.push({ end: t.finish });
+                else lanes[lane].end = t.finish;
+                laneOf[t.id] = lane;
+              }
+              const numLanes = Math.max(lanes.length, 1);
+              const rowHeight = 28 + (numLanes - 1) * 26;
               return (
-                <div key={p.id} style={{ display: 'flex', marginBottom: 6, alignItems: 'center' }}>
-                  <div style={{ width: 160, flexShrink: 0, fontSize: 13, paddingRight: 8 }}>
+                <div key={p.id} style={{ display: 'flex', marginBottom: 8, alignItems: 'flex-start' }}>
+                  <div style={{ width: 160, flexShrink: 0, fontSize: 13, paddingRight: 8, paddingTop: 6 }}>
                     <strong>{p.name}</strong>
                     <div style={{ fontSize: 11, color: '#666' }}>
                       Dept {departments.find((d) => d.id === p.departmentId)?.number}
                     </div>
                   </div>
-                  <div style={{ flex: 1, position: 'relative', height: 36, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 4, marginRight: 32 }}>
+                  <div style={{ flex: 1, position: 'relative', height: rowHeight, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 4, marginRight: 32 }}>
                     {dayLabels.map((d) => {
                       const left = (daysBetween(minDate, d) / totalDays) * 100;
                       return (
@@ -1346,6 +1394,7 @@ export default function App() {
                     {tasks.map((t, i) => {
                       const leftPct = (daysBetween(minDate, t.start) / totalDays) * 100;
                       const widthPct = Math.max((daysBetween(t.start, t.finish) / totalDays) * 100, 1.5);
+                      const lane = laneOf[t.id] ?? 0;
                       return (
                         <div
                           key={t.id}
@@ -1355,8 +1404,8 @@ export default function App() {
                             position: 'absolute',
                             left: `${leftPct}%`,
                             width: `${widthPct}%`,
-                            top: 6,
-                            height: 24,
+                            top: 4 + lane * 26,
+                            height: 22,
                             background: selectedId === t.id ? '#1d4ed8' : barColors[i % barColors.length],
                             borderRadius: 4,
                             color: 'white',
