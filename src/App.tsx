@@ -831,7 +831,7 @@ export default function App() {
 
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (pf && pf >= start) start = addWorkingDays(pf, 1);
+          if (pf && pf > start) start = pf; // can start same day predecessor finishes
         }
 
         const baseHours = getLiveHours(node);
@@ -854,7 +854,7 @@ export default function App() {
         }
 
         finishMap[node.id] = finish;
-        if (personId) personNext[personId] = addWorkingDays(finish, 1);
+        if (personId) personNext[personId] = finish; // available same day after finishing
 
         const displayLabel = node.data.subtitle
           ? `${node.data.label} [${node.data.subtitle}]`
