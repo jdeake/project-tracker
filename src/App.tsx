@@ -73,6 +73,12 @@ type TaskData = {
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
   subtitle?: string; // specific label for this instance (e.g. ECN number)
 };
+type DaySlice = {
+  date: string;
+  hours: number;
+  offsetHours: number; // hours already used in the day before this slice
+  dayCapacity: number;
+};
 type ScheduledTask = {
   id: string;
   label: string;
@@ -81,6 +87,7 @@ type ScheduledTask = {
   finish: string;
   hours: number;
   pct: number;
+  daySlices?: DaySlice[];
 };
 type Baseline = {
   id: string;
@@ -858,6 +865,7 @@ export default function App() {
         // Walk forward day by day, consuming only remaining capacity
         let start: string | null = null;
         let finish = cursor;
+        const daySlices: DaySlice[] = [];
         while (hoursLeft > 0.01) {
           if (isNonWorkingDay(cursor)) {
             cursor = addWorkingDays(cursor, 1);
@@ -870,6 +878,8 @@ export default function App() {
           }
           if (!start) start = cursor;
           const use = Math.min(hoursLeft, remain);
+          const offsetHours = dailyCap - remain;
+          daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
           if (personId) consume(personId, cursor, use);
           hoursLeft -= use;
           finish = cursor;
@@ -902,6 +912,7 @@ export default function App() {
           finish,
           hours: baseHours * instances,
           pct: node.data.percentComplete ?? 0,
+          daySlices,
         });
         done.add(node.id);
         scheduledAny = true;
@@ -1392,13 +1403,21 @@ export default function App() {
                       );
                     })}
                     {tasks.map((t, i) => {
-                      const leftPct = (daysBetween(minDate, t.start) / totalDays) * 100;
-                      const widthPct = Math.max((daysBetween(t.start, t.finish) / totalDays) * 100, 1.5);
                       const lane = laneOf[t.id] ?? 0;
-                      return (
+                      const slices = t.daySlices && t.daySlices.length > 0
+                        ? t.daySlices
+                        : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
+                      return slices.map((sl, si) => {
+                        const dayIndex = daysBetween(minDate, sl.date);
+                        const dayWidthPct = 100 / Math.max(totalDays, 1);
+                        const fracStart = sl.dayCapacity > 0 ? sl.offsetHours / sl.dayCapacity : 0;
+                        const fracWidth = sl.dayCapacity > 0 ? sl.hours / sl.dayCapacity : 1;
+                        const leftPct = dayIndex * dayWidthPct + fracStart * dayWidthPct;
+                        const widthPct = Math.max(fracWidth * dayWidthPct, 0.4);
+                        return (
                         <div
-                          key={t.id}
-                          title={`${t.label}\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
+                          key={t.id + '-' + si}
+                          title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
                           onClick={() => setSelectedId(t.id)}
                           style={{
                             position: 'absolute',
@@ -1407,12 +1426,12 @@ export default function App() {
                             top: 4 + lane * 26,
                             height: 22,
                             background: selectedId === t.id ? '#1d4ed8' : barColors[i % barColors.length],
-                            borderRadius: 4,
+                            borderRadius: 3,
                             color: 'white',
-                            fontSize: 11,
+                            fontSize: 10,
                             display: 'flex',
                             alignItems: 'center',
-                            paddingLeft: 6,
+                            paddingLeft: 4,
                             overflow: 'hidden',
                             whiteSpace: 'nowrap',
                             cursor: 'pointer',
@@ -1432,7 +1451,8 @@ export default function App() {
                           />
                           <span style={{ position: 'relative', zIndex: 1 }}>{t.label} ({t.hours}h) {t.pct}%</span>
                         </div>
-                      );
+                        );
+                      });
                     })}
                   </div>
                 </div>
