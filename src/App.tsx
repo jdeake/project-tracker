@@ -573,13 +573,14 @@ export default function App() {
       const personId = getEffectivePerson(n.id);
       const person = people.find((p) => p.id === personId);
       const pct = getPercentComplete(n.id);
-      const hours = n.id.startsWith('task-') ? getLiveHours(n) : n.data.estimatedHours;
+      const baseHours = n.id.startsWith('task-') ? getLiveHours(n) : n.data.estimatedHours;
+      const inst = n.id.startsWith('task-') ? (n.data.instances ?? 1) : 1;
+      const totalHours = (baseHours ?? 0) * inst;
       const ps = predSuccMap[n.id];
       let markers = '';
       if (ps?.isPred) markers += ' [P]';
       if (ps?.isSucc) markers += ' [S]';
-      const hoursStr = n.id.startsWith('task-') && hours != null ? ` (${hours}h)` : '';
-      const inst = n.id.startsWith('task-') ? (n.data.instances ?? 1) : 1;
+      const hoursStr = n.id.startsWith('task-') && baseHours != null ? ` (${totalHours}h)` : '';
       const instStr = inst > 1 ? ` x${inst}` : '';
       const sub = n.data.subtitle ? ` [${n.data.subtitle}]` : '';
       const label = person
@@ -833,7 +834,9 @@ export default function App() {
           if (pf && pf >= start) start = addWorkingDays(pf, 1);
         }
 
-        const hours = getLiveHours(node);
+        const baseHours = getLiveHours(node);
+        const instances = node.data.instances ?? 1;
+        const hours = baseHours * instances;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -884,7 +887,7 @@ export default function App() {
           personId,
           start: todayStr(),
           finish: todayStr(),
-          hours: getLiveHours(node),
+          hours: getLiveHours(node) * (node.data.instances ?? 1),
           pct: node.data.percentComplete ?? 0,
         });
       }
@@ -1146,7 +1149,9 @@ export default function App() {
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
                     <p style={{ fontSize: 13, margin: '4px 0 12px' }}>
-                      Hours: {getLiveHours(selectedNode)} (set in Templates)
+                      Base Hours: {getLiveHours(selectedNode)} (set in Templates)<br />
+                      Instances: {selectedNode.data.instances ?? 1}<br />
+                      Total Hours: {(getLiveHours(selectedNode) * (selectedNode.data.instances ?? 1)).toFixed(2)}
                     </p>
                     <label>Notes</label>
                     <textarea
@@ -1344,7 +1349,7 @@ export default function App() {
                       return (
                         <div
                           key={t.id}
-                          title={`${t.label}\n${t.start} → ${t.finish}\n${t.pct}%\nClick to edit`}
+                          title={`${t.label}\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
                           onClick={() => setSelectedId(t.id)}
                           style={{
                             position: 'absolute',
@@ -1376,7 +1381,7 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1 }}>{t.label} {t.pct}%</span>
+                          <span style={{ position: 'relative', zIndex: 1 }}>{t.label} ({t.hours}h) {t.pct}%</span>
                         </div>
                       );
                     })}
