@@ -147,20 +147,36 @@ function getNextId(prefix: string, existingNodes: Node[]): string {
   return `${prefix}-${max + 1}`;
 }
 
+// Major US holidays (extend as needed). Format: YYYY-MM-DD
+const DEFAULT_HOLIDAYS = new Set([
+  '2026-01-01', '2026-01-19', '2026-02-16', '2026-05-25', '2026-06-19',
+  '2026-07-03', '2026-09-07', '2026-11-26', '2026-12-25',
+  '2027-01-01', '2027-01-18', '2027-02-15', '2027-05-31', '2027-06-18',
+  '2027-07-05', '2027-09-06', '2027-11-25', '2027-12-24', '2027-12-31',
+]);
+
+function isHoliday(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDAYS): boolean {
+  return holidays.has(dateStr);
+}
+
 function isWeekend(dateStr: string): boolean {
   const d = new Date(dateStr + 'T00:00:00');
   const dow = d.getDay();
   return dow === 0 || dow === 6;
 }
 
-function addWorkingDays(dateStr: string, days: number): string {
+function isNonWorkingDay(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDAYS): boolean {
+  return isWeekend(dateStr) || isHoliday(dateStr, holidays);
+}
+
+function addWorkingDays(dateStr: string, days: number, holidays: Set<string> = DEFAULT_HOLIDAYS): string {
   if (days <= 0) return dateStr;
   let d = new Date(dateStr + 'T00:00:00');
   let added = 0;
   while (added < days) {
     d.setDate(d.getDate() + 1);
-    const dow = d.getDay();
-    if (dow !== 0 && dow !== 6) added++;
+    const ds = d.toISOString().slice(0, 10);
+    if (!isNonWorkingDay(ds, holidays)) added++;
   }
   return d.toISOString().slice(0, 10);
 }
@@ -799,7 +815,7 @@ export default function App() {
           start = node.data.startDate;
         }
 
-        while (isWeekend(start)) {
+        while (isNonWorkingDay(start)) {
           start = addWorkingDays(start, 1);
         }
 
@@ -1384,6 +1400,17 @@ export default function App() {
                       style={{ width: 70 }}
                     />
                   </div>
+                  <div>
+                    <label style={{ fontSize: 12, display: 'block' }}>Earliest Start</label>
+                    <input
+                      type="date"
+                      value={nodes.find((n) => n.id === selectedId)?.data.startDate || ''}
+                      onChange={(e) => setStartDate(selectedId, e.target.value || undefined)}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      style={{ width: 140 }}
+                    />
+                  </div>
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Notes</label>
                     <input
@@ -1626,6 +1653,8 @@ export default function App() {
                 />
                 <input
                   type="number"
+                  step="0.25"
+                  min="0"
                   value={tmpl.estimatedHours}
                   onChange={(e) => {
                     const v = e.target.value;
@@ -1634,7 +1663,7 @@ export default function App() {
                   onMouseDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
-                  style={{ width: 70, marginLeft: 8 }}
+                  style={{ width: 80, marginLeft: 8 }}
                 />
                 hours
               </div>
