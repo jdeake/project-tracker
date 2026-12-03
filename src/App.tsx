@@ -71,6 +71,7 @@ type TaskData = {
   allocation?: number; // 0-1, overrides person's default for this task
   instances?: number; // number of identical instances (default 1)
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
+  subtitle?: string; // specific label for this instance (e.g. ECN number)
 };
 type ScheduledTask = {
   id: string;
@@ -580,9 +581,10 @@ export default function App() {
       const hoursStr = n.id.startsWith('task-') && hours != null ? ` (${hours}h)` : '';
       const inst = n.id.startsWith('task-') ? (n.data.instances ?? 1) : 1;
       const instStr = inst > 1 ? ` x${inst}` : '';
+      const sub = n.data.subtitle ? ` [${n.data.subtitle}]` : '';
       const label = person
-        ? `${n.data.label}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
-        : `${n.data.label}${instStr}${hoursStr}${markers}\n${pct}%`;
+        ? `${n.data.label}${sub}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
+        : `${n.data.label}${sub}${instStr}${hoursStr}${markers}\n${pct}%`;
       return { ...n, data: { ...n.data, label } };
     });
   }, [nodes, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours]);
@@ -739,6 +741,13 @@ export default function App() {
     );
   };
 
+  const setSubtitle = (nodeId: string, subtitle: string) => {
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, subtitle: subtitle || undefined } } : n))
+    );
+  };
+
   const selectedNode = nodes.find((n) => n.id === selectedId);
 
   const scheduledTasks: ScheduledTask[] = useMemo(() => {
@@ -844,9 +853,12 @@ export default function App() {
         finishMap[node.id] = finish;
         if (personId) personNext[personId] = addWorkingDays(finish, 1);
 
+        const displayLabel = node.data.subtitle
+          ? `${node.data.label} [${node.data.subtitle}]`
+          : node.data.label;
         result.push({
           id: node.id,
-          label: node.data.label,
+          label: displayLabel,
           personId,
           start,
           finish,
@@ -863,9 +875,12 @@ export default function App() {
     for (const node of taskNodes) {
       if (!done.has(node.id)) {
         const personId = getEffectivePerson(node.id);
+        const displayLabel = node.data.subtitle
+          ? `${node.data.label} [${node.data.subtitle}]`
+          : node.data.label;
         result.push({
           id: node.id,
-          label: node.data.label,
+          label: displayLabel,
           personId,
           start: todayStr(),
           finish: todayStr(),
@@ -1104,6 +1119,19 @@ export default function App() {
                   onKeyDown={stopKey}
                   style={{ width: '100%', margin: '4px 0 12px' }}
                 />
+                {selectedId.startsWith('task-') && (
+                  <>
+                    <label>Subtitle (e.g. ECN number)</label>
+                    <input
+                      value={selectedNode.data.subtitle || ''}
+                      onChange={(e) => setSubtitle(selectedId, e.target.value)}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      placeholder="ECN222555"
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                  </>
+                )}
                 {selectedId.startsWith('task-') && (
                   <>
                     <label>% Complete</label>
@@ -1360,6 +1388,17 @@ export default function App() {
               <div style={{ marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1' }}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {nodes.find((n) => n.id === selectedId)?.data.label}</h3>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+                  <div>
+                    <label style={{ fontSize: 12, display: 'block' }}>Subtitle</label>
+                    <input
+                      value={nodes.find((n) => n.id === selectedId)?.data.subtitle || ''}
+                      onChange={(e) => setSubtitle(selectedId, e.target.value)}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      placeholder="ECN222555"
+                      style={{ width: 140 }}
+                    />
+                  </div>
                   <div>
                     <label style={{ fontSize: 12, display: 'block' }}>% Complete</label>
                     <input
