@@ -275,6 +275,7 @@ export default function App() {
   const [listFilterBlock, setListFilterBlock] = useState<string>('');
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [baselineA, setBaselineA] = useState<string>('');
@@ -343,6 +344,63 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectedId, selectedEdgeId]);
+
+  // Copy / Paste (Ctrl+C / Ctrl+V)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) return;
+      if (!(e.metaKey || e.ctrlKey)) return;
+
+      if (e.key === 'c' && selectedId) {
+        e.preventDefault();
+        const root = nodes.find((n) => n.id === selectedId);
+        if (!root) return;
+        // Collect root + all descendants
+        const collect = (id: string): Node<TaskData>[] => {
+          const kids = nodes.filter((n) => n.parentNode === id);
+          return [nodes.find((n) => n.id === id)!, ...kids.flatMap((k) => collect(k.id))];
+        };
+        const toCopy = collect(selectedId);
+        const ids = new Set(toCopy.map((n) => n.id));
+        const relatedEdges = edges.filter((ed) => ids.has(ed.source) && ids.has(ed.target));
+        setClipboard({ nodes: toCopy, edges: relatedEdges });
+      }
+
+      if (e.key === 'v' && clipboard) {
+        e.preventDefault();
+        const idMap: Record<string, string> = {};
+        const offset = 40;
+        const newNodes: Node<TaskData>[] = clipboard.nodes.map((n) => {
+          const prefix = n.id.startsWith('phase-') ? 'phase' : n.id.startsWith('block-') ? 'block' : 'task';
+          const newId = getNextId(prefix, [...nodes, ...Object.values(idMap).map((id) => ({ id } as Node))]);
+          idMap[n.id] = newId;
+          return {
+            ...n,
+            id: newId,
+            position: { x: n.position.x + offset, y: n.position.y + offset },
+            selected: true,
+            data: { ...n.data },
+          };
+        });
+        // Fix parentNode references
+        newNodes.forEach((n) => {
+          if (n.parentNode && idMap[n.parentNode]) n.parentNode = idMap[n.parentNode];
+        });
+        const newEdges: Edge[] = clipboard.edges.map((ed) => ({
+          ...ed,
+          id: `e-${idMap[ed.source]}-${idMap[ed.target]}`,
+          source: idMap[ed.source],
+          target: idMap[ed.target],
+        }));
+        setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), ...newNodes]);
+        setEdges((eds) => [...eds, ...newEdges]);
+        if (newNodes.length) setSelectedId(newNodes[0].id);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedId, clipboard, nodes, edges, setNodes, setEdges]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
