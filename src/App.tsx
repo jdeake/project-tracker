@@ -1189,16 +1189,31 @@ export default function App() {
 
   const baselineSummary = useMemo(() => {
     if (!blA || !blB) return null;
-    const aHours = blA.tasks.reduce((s, t) => s + t.hours, 0);
-    const bHours = blB.tasks.reduce((s, t) => s + t.hours, 0);
-    const aFinish = blA.tasks.reduce((m, t) => (t.finish > m ? t.finish : m), blA.tasks[0]?.finish || '');
-    const bFinish = blB.tasks.reduce((m, t) => (t.finish > m ? t.finish : m), blB.tasks[0]?.finish || '');
-    const aCost = blA.tasks.reduce((s, t) => {
+    const matchesFilter = (taskId: string) => {
+      if (!listFilterPhase && !listFilterBlock) return true;
+      let cur = nodes.find((n) => n.id === taskId);
+      let inPhase = !listFilterPhase;
+      let inBlock = !listFilterBlock;
+      while (cur) {
+        if (listFilterPhase && cur.id === listFilterPhase) inPhase = true;
+        if (listFilterBlock && cur.id === listFilterBlock) inBlock = true;
+        if (!cur.parentNode) break;
+        cur = nodes.find((n) => n.id === cur.parentNode);
+      }
+      return inPhase && inBlock;
+    };
+    const aTasks = blA.tasks.filter((t) => matchesFilter(t.id));
+    const bTasks = blB.tasks.filter((t) => matchesFilter(t.id));
+    const aHours = aTasks.reduce((s, t) => s + t.hours, 0);
+    const bHours = bTasks.reduce((s, t) => s + t.hours, 0);
+    const aFinish = aTasks.reduce((m, t) => (t.finish > m ? t.finish : m), aTasks[0]?.finish || '');
+    const bFinish = bTasks.reduce((m, t) => (t.finish > m ? t.finish : m), bTasks[0]?.finish || '');
+    const aCost = aTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
       return s + rate * t.hours * (person?.defaultAllocation ?? 1);
     }, 0);
-    const bCost = blB.tasks.reduce((s, t) => {
+    const bCost = bTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
       return s + rate * t.hours * (person?.defaultAllocation ?? 1);
@@ -1214,7 +1229,7 @@ export default function App() {
       bCost,
       costDelta: bCost - aCost,
     };
-  }, [blA, blB, people]);
+  }, [blA, blB, people, listFilterPhase, listFilterBlock, nodes]);
 
   const openDelete = (type: 'node' | 'edge' | 'baseline' | 'person', id?: string) => {
     setDeleteConfirm({ type, id });
@@ -1303,6 +1318,11 @@ export default function App() {
             {selectedId && selectedNode && (
               <div style={{ width: 280, borderLeft: '1px solid #ddd', padding: 12, background: '#fafafa', overflow: 'auto' }} onMouseDown={(e) => e.stopPropagation()}>
                 <h3>Selected</h3>
+                {selectedId.startsWith('task-') && (
+                  <p style={{ margin: '0 0 8px', fontSize: 12, color: '#475569' }}>
+                    Work Package: {getWorkPackageName(selectedId) || '—'}
+                  </p>
+                )}
                 <label>Name</label>
                 <input
                   value={getLiveLabel(selectedNode)}
@@ -1567,7 +1587,7 @@ export default function App() {
                         return (
                         <div
                           key={t.id + '-' + si}
-                          title={`${t.workPackage ? t.workPackage + ' — ' : ''}${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
+                          title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
                           onClick={() => setSelectedId(t.id)}
                           style={{
                             position: 'absolute',
@@ -1599,7 +1619,7 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1 }}>{t.workPackage ? `${t.workPackage}: ` : ''}{t.label} ({t.hours}h) {t.pct}%</span>
+                          <span style={{ position: 'relative', zIndex: 1 }}>{t.label} ({t.hours}h) {t.pct}%</span>
                         </div>
                         );
                       });
@@ -1611,6 +1631,9 @@ export default function App() {
             {selectedId && nodes.find((n) => n.id === selectedId) && (
               <div style={{ marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1' }}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
+                <p style={{ margin: '0 0 12px', fontSize: 13, color: '#475569' }}>
+                  Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}
+                </p>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                   <div>
                     <label style={{ fontSize: 12, display: 'block' }}>Subtitle</label>
@@ -1889,7 +1912,24 @@ export default function App() {
               </>
             )}
 
-            <p style={{ marginTop: 12 }}>Total Cost: ${totalCost.toFixed(0)}</p>
+            {(() => {
+              const filteredHours = filteredListTasks.reduce((s, t) => s + t.hours, 0);
+              const filteredCost = filteredListTasks.reduce((s, t) => {
+                const person = people.find((p) => p.id === t.personId);
+                const rate = getRate(t.personId);
+                const taskNode = nodes.find((n) => n.id === t.id);
+                const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
+                  ? taskNode.data.allocation
+                  : (person?.defaultAllocation ?? 1);
+                return s + rate * t.hours * (alloc || 1);
+              }, 0);
+              return (
+                <p style={{ marginTop: 12 }}>
+                  Filtered Hours: {filteredHours.toFixed(1)}h &nbsp;|&nbsp; Filtered Cost: ${filteredCost.toFixed(0)}
+                  {(listFilterPhase || listFilterBlock || listFilterPerson) ? ' (filtered)' : ''}
+                </p>
+              );
+            })()}
 
             {baselines.length > 0 && (
               <div style={{ marginTop: 20 }}>
