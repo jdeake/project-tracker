@@ -452,6 +452,14 @@ export default function App() {
     return node.data.estimatedHours ?? 0;
   }, [templates]);
 
+  const getLiveLabel = useCallback((node: Node<TaskData>): string => {
+    if (node.data.templateId) {
+      const tmpl = templates.find((t) => t.id === node.data.templateId);
+      if (tmpl) return tmpl.name;
+    }
+    return node.data.label;
+  }, [templates]);
+
   const clearSaved = () => {
     if (window.confirm('Clear all saved data and start over?')) {
       localStorage.removeItem(STORAGE_KEY);
@@ -650,12 +658,13 @@ export default function App() {
       const hoursStr = n.id.startsWith('task-') && baseHours != null ? ` (${totalHours}h)` : '';
       const instStr = inst > 1 ? ` x${inst}` : '';
       const sub = n.data.subtitle ? ` [${n.data.subtitle}]` : '';
+      const liveName = n.id.startsWith('task-') ? getLiveLabel(n) : n.data.label;
       const label = person
-        ? `${n.data.label}${sub}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
-        : `${n.data.label}${sub}${instStr}${hoursStr}${markers}\n${pct}%`;
+        ? `${liveName}${sub}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
+        : `${liveName}${sub}${instStr}${hoursStr}${markers}\n${pct}%`;
       return { ...n, data: { ...n.data, label } };
     });
-  }, [nodes, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours]);
+  }, [nodes, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
   const totalCost = useMemo(() => {
     return nodes
@@ -961,9 +970,10 @@ export default function App() {
         finishMap[node.id] = finish;
         if (personId) personNext[personId] = finish; // free again on finish day (remaining capacity)
 
+        const liveName = getLiveLabel(node);
         const displayLabel = node.data.subtitle
-          ? `${node.data.label} [${node.data.subtitle}]`
-          : node.data.label;
+          ? `${liveName} [${node.data.subtitle}]`
+          : liveName;
         result.push({
           id: node.id,
           label: displayLabel,
@@ -984,9 +994,10 @@ export default function App() {
     for (const node of taskNodes) {
       if (!done.has(node.id)) {
         const personId = getEffectivePerson(node.id);
+        const liveName = getLiveLabel(node);
         const displayLabel = node.data.subtitle
-          ? `${node.data.label} [${node.data.subtitle}]`
-          : node.data.label;
+          ? `${liveName} [${node.data.subtitle}]`
+          : liveName;
         result.push({
           id: node.id,
           label: displayLabel,
@@ -1236,7 +1247,7 @@ export default function App() {
                 <h3>Selected</h3>
                 <label>Name</label>
                 <input
-                  value={selectedNode.data.label}
+                  value={getLiveLabel(selectedNode)}
                   onChange={(e) => renameNode(selectedId, e.target.value)}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
@@ -1538,7 +1549,7 @@ export default function App() {
             })}
             {selectedId && nodes.find((n) => n.id === selectedId) && (
               <div style={{ marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1' }}>
-                <h3 style={{ marginTop: 0 }}>Edit Task: {nodes.find((n) => n.id === selectedId)?.data.label}</h3>
+                <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                   <div>
                     <label style={{ fontSize: 12, display: 'block' }}>Subtitle</label>
