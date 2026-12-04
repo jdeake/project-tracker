@@ -82,6 +82,7 @@ type DaySlice = {
 type ScheduledTask = {
   id: string;
   label: string;
+  workPackage?: string;
   personId?: string;
   start: string;
   finish: string;
@@ -468,6 +469,16 @@ export default function App() {
     }
     return node.data.label;
   }, [templates]);
+
+  const getWorkPackageName = useCallback((nodeId: string): string => {
+    let current = nodes.find((n) => n.id === nodeId);
+    while (current) {
+      if (current.id.startsWith('phase-')) return current.data.label;
+      if (!current.parentNode) break;
+      current = nodes.find((n) => n.id === current!.parentNode);
+    }
+    return '';
+  }, [nodes]);
 
   const clearSaved = () => {
     if (window.confirm('Clear all saved data and start over?')) {
@@ -1008,6 +1019,7 @@ export default function App() {
         result.push({
           id: node.id,
           label: displayLabel,
+          workPackage: getWorkPackageName(node.id),
           personId,
           start,
           finish,
@@ -1032,6 +1044,7 @@ export default function App() {
         result.push({
           id: node.id,
           label: displayLabel,
+          workPackage: getWorkPackageName(node.id),
           personId,
           start: todayStr(),
           finish: todayStr(),
@@ -1042,7 +1055,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, nodes.map(n => n.id).join(',')]);
+  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, nodes.map(n => n.id).join(',')]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -1554,7 +1567,7 @@ export default function App() {
                         return (
                         <div
                           key={t.id + '-' + si}
-                          title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
+                          title={`${t.workPackage ? t.workPackage + ' — ' : ''}${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
                           onClick={() => setSelectedId(t.id)}
                           style={{
                             position: 'absolute',
@@ -1586,7 +1599,7 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1 }}>{t.label} ({t.hours}h) {t.pct}%</span>
+                          <span style={{ position: 'relative', zIndex: 1 }}>{t.workPackage ? `${t.workPackage}: ` : ''}{t.label} ({t.hours}h) {t.pct}%</span>
                         </div>
                         );
                       });
@@ -1714,6 +1727,7 @@ export default function App() {
                 <thead>
                   <tr style={{ background: '#f1f5f9' }}>
                     <th style={{ textAlign: 'left', padding: 6 }}>Task</th>
+                    <th style={{ textAlign: 'left', padding: 6 }}>Work Package</th>
                     <th style={{ textAlign: 'left', padding: 6 }}>Person</th>
                     <th style={{ textAlign: 'right', padding: 6 }}>Hours</th>
                     <th style={{ textAlign: 'right', padding: 6 }}>%</th>
@@ -1733,6 +1747,7 @@ export default function App() {
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid #eee' }}>
                         <td style={{ padding: 6 }}>{t.label}</td>
+                        <td style={{ padding: 6 }}>{t.workPackage || ''}</td>
                         <td style={{ padding: 6 }}>
                           <select
                             onMouseDown={focusAndStop}
@@ -1771,12 +1786,13 @@ export default function App() {
                             style={{ width: 60, textAlign: 'right' }}
                           />
                         </td>
-                        <td style={{ padding: 6 }}>
-                          <input
+                        <td style={{ padding: 6, maxWidth: 300 }}>
+                          <textarea
                             value={node?.data.notes || ''}
                             onChange={(e) => setNotes(t.id, e.target.value)}
                             placeholder="notes..."
-                            style={{ width: 160 }}
+                            rows={2}
+                            style={{ width: '100%', minWidth: 200, resize: 'vertical', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 13 }}
                           />
                         </td>
                         <td style={{ padding: 6 }}>{t.start}</td>
