@@ -11,7 +11,7 @@ import ReactFlow, {
   Handle,
   Position,
 } from 'reactflow';
-import type { Connection, Node } from 'reactflow';
+import type { Connection, Edge, Node } from 'reactflow';
 import 'reactflow/dist/style.css';
 import './App.css';
 
