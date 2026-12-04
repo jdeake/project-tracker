@@ -1011,7 +1011,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, getEffectivePerson, getLiveHours]);
+  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, nodes.map(n => n.id).join(',')]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -1449,8 +1449,11 @@ export default function App() {
                 )}
               </div>
             </div>
-            {people.filter((p) => !filterPerson || p.id === filterPerson).map((p) => {
-              const tasks = tasksByPerson[p.id] || [];
+            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned' }].map((p) => {
+              const tasks = p.id === '__unassigned__'
+                ? filteredScheduled.filter((t) => !t.personId)
+                : (tasksByPerson[p.id] || []);
+              if (p.id === '__unassigned__' && tasks.length === 0) return null;
               // Assign sub-lanes so overlapping same-day tasks sit side-by-side / stacked visibly
               const laneOf: Record<string, number> = {};
               const lanes: { end: string }[] = [];
