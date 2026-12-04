@@ -1449,7 +1449,7 @@ export default function App() {
                 )}
               </div>
             </div>
-            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned' }].map((p) => {
+            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
               const tasks = p.id === '__unassigned__'
                 ? filteredScheduled.filter((t) => !t.personId)
                 : (tasksByPerson[p.id] || []);
@@ -1472,7 +1472,7 @@ export default function App() {
                   <div style={{ width: 160, flexShrink: 0, fontSize: 13, paddingRight: 8, paddingTop: 6 }}>
                     <strong>{p.name}</strong>
                     <div style={{ fontSize: 11, color: '#666' }}>
-                      Dept {departments.find((d) => d.id === p.departmentId)?.number}
+                      {p.departmentId ? `Dept ${departments.find((d) => d.id === p.departmentId)?.number}` : ''}
                     </div>
                   </div>
                   <div style={{ flex: 1, position: 'relative', height: rowHeight, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 4, marginRight: 32 }}>
