@@ -208,11 +208,20 @@ function nextWorkDays(n: number): string[] {
   const days: string[] = [];
   let d = new Date();
   while (days.length < n) {
-    const dow = d.getDay();
-    if (dow !== 0 && dow !== 6) days.push(d.toISOString().slice(0, 10));
+    const ds = d.toISOString().slice(0, 10);
+    if (!isNonWorkingDay(ds)) days.push(ds);
     d.setDate(d.getDate() + 1);
   }
   return days;
+}
+
+function prevWorkingDay(dateStr: string): string {
+  let d = new Date(dateStr + 'T00:00:00');
+  while (true) {
+    d.setDate(d.getDate() - 1);
+    const ds = d.toISOString().slice(0, 10);
+    if (!isNonWorkingDay(ds)) return ds;
+  }
 }
 
 function getDaysInRange(start: string, end: string): string[] {
@@ -956,15 +965,37 @@ export default function App() {
         }
         if (!start) start = cursor;
 
-        // Incomplete tasks keep pushing forward until 100%
+        // Incomplete work that started before today: show only remaining hours starting today
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
-        if (pct < 100 && today >= start) {
+        if (pct < 100 && start < today) {
           const remainingFraction = (100 - pct) / 100;
-          const remainingHours = (baseHours * instances) * remainingFraction;
-          const remainingDays = Math.max(1, Math.ceil(remainingHours / dailyCap));
-          const pushed = addWorkingDays(today, remainingDays - 1);
-          if (pushed > finish) finish = pushed;
+          let remainingHours = (baseHours * instances) * remainingFraction;
+          // Rebuild slices from today forward using remaining hours only
+          const newSlices: DaySlice[] = [];
+          let cursor2 = today;
+          while (isNonWorkingDay(cursor2)) cursor2 = addWorkingDays(cursor2, 1);
+          let newStart: string | null = null;
+          let newFinish = cursor2;
+          while (remainingHours > 0.01) {
+            if (isNonWorkingDay(cursor2)) { cursor2 = addWorkingDays(cursor2, 1); continue; }
+            const remain = personId ? getRemaining(personId, cursor2, dailyCap) : dailyCap;
+            if (remain <= 0.01) { cursor2 = addWorkingDays(cursor2, 1); continue; }
+            if (!newStart) newStart = cursor2;
+            const use = Math.min(remainingHours, remain);
+            const offsetHours = dailyCap - remain;
+            newSlices.push({ date: cursor2, hours: use, offsetHours, dayCapacity: dailyCap });
+            if (personId) consume(personId, cursor2, use);
+            remainingHours -= use;
+            newFinish = cursor2;
+            if (remainingHours > 0.01) cursor2 = addWorkingDays(cursor2, 1);
+          }
+          if (newStart) {
+            start = newStart;
+            finish = newFinish;
+            daySlices.length = 0;
+            daySlices.push(...newSlices);
+          }
         }
 
         finishMap[node.id] = finish;
@@ -1099,22 +1130,36 @@ export default function App() {
   const workDays = nextWorkDays(5);
 
   const { minDate, maxDate, totalDays, dayLabels } = useMemo(() => {
-    // Daily and Weekly views stay locked to today + next 5 working days
-    if (swimMode === 'daily' || swimMode === 'weekly') {
-      const start = todayStr();
-      const end = nextWorkDays(5).slice(-1)[0] || addWorkingDays(start, 5);
+    const today = todayStr();
+    // Daily: yesterday + today + tomorrow (working days only)
+    if (swimMode === 'daily') {
+      const yesterday = prevWorkingDay(today);
+      const tomorrow = addWorkingDays(today, 1);
+      const start = yesterday;
+      const end = tomorrow;
+      const allDays = [yesterday, today, tomorrow];
+      const total = Math.max(daysBetween(start, end), 1);
+      return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
+    }
+    // Weekly: next 5 working days + 1 extra day
+    if (swimMode === 'weekly') {
+      const work = nextWorkDays(6); // 5 + 1 extra
+      const start = work[0] || today;
+      const end = work[work.length - 1] || addWorkingDays(start, 5);
       const allDays = getDaysInRange(start, end);
       const total = Math.max(daysBetween(start, end), 1);
       return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
     }
-    // Package / full project view: slide with the actual task range
+    // Package: full range + 1 extra day so the last data is always visible
     const all = filteredScheduled;
     if (all.length === 0) {
-      const t = todayStr();
-      return { minDate: t, maxDate: addWorkingDays(t, 20), totalDays: 20, dayLabels: [] };
+      const t = today;
+      const end = addWorkingDays(t, 21);
+      return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
     }
     const min = all.reduce((m, t) => (t.start < m ? t.start : m), all[0].start);
-    const max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
+    let max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
+    max = addWorkingDays(max, 1); // one extra day
     const total = Math.max(daysBetween(min, max), 1);
     const allDays = getDaysInRange(min, max);
     const step = total <= 14 ? 1 : total <= 40 ? 2 : total <= 90 ? 5 : 10;
@@ -1379,14 +1424,14 @@ export default function App() {
           <div style={{ flex: 1, padding: 16, overflow: 'auto' }}>
             <h2>
               Swim Lanes —{' '}
-              {swimMode === 'daily' && `Today (${today})`}
+              {swimMode === 'daily' && `Yesterday / Today / Tomorrow`}
               {swimMode === 'weekly' && `Next 5 Work Days`}
               {swimMode === 'package' && 'Whole Package'}
             </h2>
             <div style={{ marginBottom: 12, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <span>View:</span>
               <button onClick={() => setSwimMode('package')} style={{ fontWeight: swimMode === 'package' ? 'bold' : 'normal' }}>Whole Package</button>
-              <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Today)</button>
+              <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Yest/Today/Tom)</button>
               <button onClick={() => setSwimMode('weekly')} style={{ fontWeight: swimMode === 'weekly' ? 'bold' : 'normal' }}>Weekly (Next 5 Work Days)</button>
               <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
