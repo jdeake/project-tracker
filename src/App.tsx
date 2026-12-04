@@ -140,7 +140,7 @@ const defaultNodes: Node<TaskData>[] = [
   {
     id: 'phase-1',
     type: 'phase',
-    data: { label: 'Phase 1' },
+    data: { label: 'Work Package 1' },
     position: { x: 40, y: 40 },
     style: { width: 900, height: 550, background: '#f0f4ff', border: '2px solid #4a6cf7' },
   },
@@ -269,8 +269,10 @@ export default function App() {
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly'>('package');
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
+  const [filterBlock, setFilterBlock] = useState<string>('');
   const [listFilterPerson, setListFilterPerson] = useState<string>('');
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
+  const [listFilterBlock, setListFilterBlock] = useState<string>('');
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -644,7 +646,7 @@ export default function App() {
       nds.concat({
         id,
         type: 'phase',
-        data: { label: 'New Phase' },
+        data: { label: 'New Work Package' },
         position: { x: 100 + nds.length * 30, y: 60 },
         style: { width: 850, height: 500, background: '#f0f4ff', border: '2px solid #4a6cf7' },
       })
@@ -961,21 +963,23 @@ export default function App() {
     const workDays = nextWorkDays(5);
     return scheduledTasks.filter((t) => {
       if (filterPerson && t.personId !== filterPerson) return false;
-      if (filterPhase) {
+      if (filterPhase || filterBlock) {
         let cur = nodes.find((n) => n.id === t.id);
-        let inPhase = false;
+        let inPhase = !filterPhase;
+        let inBlock = !filterBlock;
         while (cur) {
-          if (cur.id === filterPhase) inPhase = true;
+          if (filterPhase && cur.id === filterPhase) inPhase = true;
+          if (filterBlock && cur.id === filterBlock) inBlock = true;
           if (!cur.parentNode) break;
           cur = nodes.find((n) => n.id === cur.parentNode);
         }
-        if (!inPhase) return false;
+        if (!inPhase || !inBlock) return false;
       }
       if (swimMode === 'daily') return t.start <= today && today <= t.finish;
       if (swimMode === 'weekly') return workDays.some((d) => t.start <= d && d <= t.finish);
       return true;
     });
-  }, [scheduledTasks, filterPerson, filterPhase, swimMode, nodes]);
+  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, swimMode, nodes]);
 
   const tasksByPerson = useMemo(() => {
     const map: Record<string, ScheduledTask[]> = {};
@@ -991,25 +995,37 @@ export default function App() {
     return scheduledTasks
       .filter((t) => {
         if (listFilterPerson && t.personId !== listFilterPerson) return false;
-        if (listFilterPhase) {
+        if (listFilterPhase || listFilterBlock) {
           let cur = nodes.find((n) => n.id === t.id);
-          let inPhase = false;
+          let inPhase = !listFilterPhase;
+          let inBlock = !listFilterBlock;
           while (cur) {
-            if (cur.id === listFilterPhase) inPhase = true;
+            if (listFilterPhase && cur.id === listFilterPhase) inPhase = true;
+            if (listFilterBlock && cur.id === listFilterBlock) inBlock = true;
             if (!cur.parentNode) break;
             cur = nodes.find((n) => n.id === cur.parentNode);
           }
-          if (!inPhase) return false;
+          if (!inPhase || !inBlock) return false;
         }
         return true;
       })
       .sort((a, b) => a.start.localeCompare(b.start));
-  }, [scheduledTasks, listFilterPerson, listFilterPhase, nodes]);
+  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, nodes]);
 
   const blA = baselines.find((b) => b.id === baselineA);
   const blB = baselines.find((b) => b.id === baselineB);
 
   const phases = nodes.filter((n) => n.id.startsWith('phase-'));
+  const blocks = nodes.filter((n) => n.id.startsWith('block-'));
+  const blocksInPhase = (phaseId: string) =>
+    blocks.filter((b) => {
+      let cur: typeof b | undefined = b;
+      while (cur && cur.parentNode) {
+        if (cur.parentNode === phaseId) return true;
+        cur = nodes.find((n) => n.id === cur.parentNode);
+      }
+      return false;
+    });
   const today = todayStr();
   const workDays = nextWorkDays(5);
 
@@ -1100,7 +1116,7 @@ export default function App() {
           <button style={tabStyle(view === 'templates')} onClick={() => setView('templates')}>Templates</button>
           <button style={tabStyle(view === 'people')} onClick={() => setView('people')}>People</button>
           <button style={tabStyle(view === 'departments')} onClick={() => setView('departments')}>Departments</button>
-          <button onClick={addPhase}>+ Phase</button>
+          <button onClick={addPhase}>+ Work Package</button>
           <button onClick={addBlock}>+ Block</button>
           <button onClick={undo} disabled={history.length === 0}>Undo</button>
           <button
@@ -1124,7 +1140,7 @@ export default function App() {
           <div style={{ flex: 1, display: 'flex' }}>
             <div style={{ flex: 1 }}>
               <div style={{ padding: '4px 8px', background: '#f1f5f9', fontSize: 13 }}>
-                Drag from a handle on the first item (Predecessor) to a handle on the second (Successor). Arrow points to Successor. Same type only; tasks same block, blocks same phase. Ctrl+Z to undo. Delete/Backspace to remove selected.
+                Drag from a handle on the first item (Predecessor) to a handle on the second (Successor). Arrow points to Successor. Same type only; tasks same block, blocks same work package. Ctrl+Z to undo. Delete/Backspace to remove selected.
               </div>
               <ReactFlow
                 nodes={displayNodes}
@@ -1307,9 +1323,13 @@ export default function App() {
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPhase} onChange={(e) => setFilterPhase(e.target.value)}>
-                <option value="">All Phases</option>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPhase} onChange={(e) => { setFilterPhase(e.target.value); setFilterBlock(''); }}>
+                <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
+              </select>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterBlock} onChange={(e) => setFilterBlock(e.target.value)}>
+                <option value="">All Blocks</option>
+                {(filterPhase ? blocksInPhase(filterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
               </select>
             </div>
             {swimMode === 'weekly' && (
@@ -1550,9 +1570,13 @@ export default function App() {
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPhase} onChange={(e) => setListFilterPhase(e.target.value)}>
-                <option value="">All Phases</option>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPhase} onChange={(e) => { setListFilterPhase(e.target.value); setListFilterBlock(''); }}>
+                <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
+              </select>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterBlock} onChange={(e) => setListFilterBlock(e.target.value)}>
+                <option value="">All Blocks</option>
+                {(listFilterPhase ? blocksInPhase(listFilterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
               </select>
               {listMode === 'compare' && (
                 <>
