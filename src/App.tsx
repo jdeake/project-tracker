@@ -1635,7 +1635,7 @@ export default function App() {
                 </marker>
               </defs>
             </svg>
-            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p, personIdx) => {
+            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
               const tasks = p.id === '__unassigned__'
                 ? filteredScheduled.filter((t) => !t.personId)
                 : (tasksByPerson[p.id] || []);
