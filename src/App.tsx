@@ -191,7 +191,11 @@ function addWorkingDays(dateStr: string, days: number, holidays: Set<string> = D
 }
 
 function todayStr(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function nowDateTime(): string {
@@ -277,6 +281,7 @@ export default function App() {
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly'>('package');
+  const [staggerTasks, setStaggerTasks] = useState(false);
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string>('');
@@ -1088,7 +1093,11 @@ export default function App() {
         }
         if (!inPhase || !inBlock) return false;
       }
-      if (swimMode === 'daily') return t.start <= today && today <= t.finish;
+      if (swimMode === 'daily') {
+        if (t.start <= today && today <= t.finish) return true;
+        // Also show if any day slice falls on today
+        return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
+      }
       if (swimMode === 'weekly') return workDays.some((d) => t.start <= d && d <= t.finish);
       return true;
     });
@@ -1466,6 +1475,9 @@ export default function App() {
               <button onClick={() => setSwimMode('package')} style={{ fontWeight: swimMode === 'package' ? 'bold' : 'normal' }}>Whole Package</button>
               <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Yest/Today/Tom)</button>
               <button onClick={() => setSwimMode('weekly')} style={{ fontWeight: swimMode === 'weekly' ? 'bold' : 'normal' }}>Weekly (Next 5 Work Days)</button>
+              <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
+                {staggerTasks ? 'Staggered' : 'Single Line'}
+              </button>
               <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -1532,18 +1544,22 @@ export default function App() {
                 ? filteredScheduled.filter((t) => !t.personId)
                 : (tasksByPerson[p.id] || []);
               if (p.id === '__unassigned__' && tasks.length === 0) return null;
-              // Assign sub-lanes so overlapping same-day tasks sit side-by-side / stacked visibly
+              // Assign sub-lanes: staggered = overlapping tasks get their own row; single line = all on lane 0
               const laneOf: Record<string, number> = {};
-              const lanes: { end: string }[] = [];
-              const sorted = [...tasks].sort((a, b) => a.start.localeCompare(b.start));
-              for (const t of sorted) {
-                let lane = 0;
-                while (lane < lanes.length && lanes[lane].end >= t.start) lane++;
-                if (lane === lanes.length) lanes.push({ end: t.finish });
-                else lanes[lane].end = t.finish;
-                laneOf[t.id] = lane;
+              if (staggerTasks) {
+                const lanes: { end: string }[] = [];
+                const sorted = [...tasks].sort((a, b) => a.start.localeCompare(b.start));
+                for (const t of sorted) {
+                  let lane = 0;
+                  while (lane < lanes.length && lanes[lane].end >= t.start) lane++;
+                  if (lane === lanes.length) lanes.push({ end: t.finish });
+                  else lanes[lane].end = t.finish;
+                  laneOf[t.id] = lane;
+                }
+              } else {
+                for (const t of tasks) laneOf[t.id] = 0;
               }
-              const numLanes = Math.max(lanes.length, 1);
+              const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
               const rowHeight = 28 + (numLanes - 1) * 26;
               return (
                 <div key={p.id} style={{ display: 'flex', marginBottom: 8, alignItems: 'flex-start' }}>
