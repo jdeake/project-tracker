@@ -1014,7 +1014,9 @@ export default function App() {
 
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
-        let hoursLeft = baseHours * instances;
+        const pctComplete = node.data.percentComplete ?? 0;
+        // 100% complete tasks consume no capacity
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
