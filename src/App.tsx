@@ -937,19 +937,29 @@ export default function App() {
       const ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
       if (ready.length === 0) break;
 
+      const earliestPossible = (id: string): string => {
+        const personId = getEffectivePerson(id);
+        let earliest = personId ? personNext[personId] || todayStr() : todayStr();
+        for (const pid of mustFinishBefore[id]) {
+          const pf = finishMap[pid];
+          if (pf && pf.date > earliest) earliest = pf.date;
+        }
+        return earliest;
+      };
       ready.sort((a, b) => {
-        // Prefer tasks whose priority predecessors are already done
+        // Primary: earliest possible start (max of person free and predecessor finish)
+        const aEarliest = earliestPossible(a.id);
+        const bEarliest = earliestPossible(b.id);
+        if (aEarliest !== bEarliest) return aEarliest.localeCompare(bEarliest);
+        // Tie-break: fewer open priority predecessors
         const aPriOpen = [...priorityBefore[a.id]].filter((p) => !done.has(p)).length;
         const bPriOpen = [...priorityBefore[b.id]].filter((p) => !done.has(p)).length;
         if (aPriOpen !== bPriOpen) return aPriOpen - bPriOpen;
+        // Tie-break: fewer must-finish predecessors
         const aPreds = mustFinishBefore[a.id].size;
         const bPreds = mustFinishBefore[b.id].size;
         if (aPreds !== bPreds) return aPreds - bPreds;
-        const aPerson = getEffectivePerson(a.id);
-        const bPerson = getEffectivePerson(b.id);
-        const aStart = aPerson ? personNext[aPerson] || todayStr() : todayStr();
-        const bStart = bPerson ? personNext[bPerson] || todayStr() : todayStr();
-        return aStart.localeCompare(bStart);
+        return 0;
       });
 
       let scheduledAny = false;
