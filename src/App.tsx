@@ -983,8 +983,6 @@ export default function App() {
         const bPri = priorityLevel[b.id] ?? 999;
         // If one has higher priority and can start within one day of the other, prefer it
         if (aPri !== bPri) {
-          const higherPri = aPri < bPri ? a : b;
-          const lowerPri = aPri < bPri ? b : a;
           const higherEarliest = aPri < bPri ? aEarliest : bEarliest;
           const lowerEarliest = aPri < bPri ? bEarliest : aEarliest;
           if (higherEarliest <= addWorkingDays(lowerEarliest, 1)) {
