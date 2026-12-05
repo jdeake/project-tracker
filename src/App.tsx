@@ -1127,6 +1127,26 @@ export default function App() {
           }
         }
 
+        // HARD CONSTRAINT: never start before the latest predecessor finishes
+        let predFinishDate = start;
+        let predFinishFrac = 0;
+        for (const pid of mustFinishBefore[node.id]) {
+          const pf = finishMap[pid];
+          if (!pf) continue;
+          if (pf.date > predFinishDate || (pf.date === predFinishDate && pf.fraction > predFinishFrac)) {
+            predFinishDate = pf.date;
+            predFinishFrac = pf.fraction;
+          }
+        }
+        if (predFinishDate > start) {
+          start = predFinishDate;
+          // Drop any slices that start before the predecessor finish
+          while (daySlices.length > 0 && daySlices[0].date < predFinishDate) {
+            daySlices.shift();
+          }
+          if (daySlices.length === 0) finish = predFinishDate;
+        }
+
         const lastSlice = daySlices[daySlices.length - 1];
         finishMap[node.id] = lastSlice
           ? {
