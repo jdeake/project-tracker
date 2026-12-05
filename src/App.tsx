@@ -1015,8 +1015,9 @@ export default function App() {
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
         const pctComplete = node.data.percentComplete ?? 0;
-        // 100% complete tasks consume no capacity
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances;
+        // 100% complete tasks consume no capacity and free the person immediately
+        const isComplete = pctComplete >= 100;
+        let hoursLeft = isComplete ? 0 : baseHours * instances;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -1055,6 +1056,17 @@ export default function App() {
           // On the latest predecessor's finish day, do not start before its finish fraction of the day
           let effectiveRemain = remain;
           let effectiveOffset = dailyCap - remain;
+          // Safeguard: if capacity has already been used on this day, force offset
+          if (personId) {
+            const k = getDayKey(personId, cursor);
+            if (dayCapacity[k] !== undefined && dayCapacity[k] < dailyCap) {
+              const used = dailyCap - dayCapacity[k];
+              if (used > effectiveOffset) {
+                effectiveOffset = used;
+                effectiveRemain = Math.max(0, dailyCap - used);
+              }
+            }
+          }
           if (cursor === latestPredDate && latestPredFraction > 0) {
             const predFinishHours = latestPredFraction * dailyCap;
             if (predFinishHours > effectiveOffset) {
@@ -1125,12 +1137,25 @@ export default function App() {
             }
           : { date: finish, offsetHours: 0, dayCapacity: dailyCap, fraction: 0 };
         if (personId) {
-          // Leave person free on the finish day if capacity remains, otherwise next day
-          const last = daySlices[daySlices.length - 1];
-          if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
-            personNext[personId] = addWorkingDays(finish, 1);
+          if (isComplete) {
+            // Completed task takes no time.
+            // If it would have started today or earlier, person is free for the rest of today.
+            // If it was in the future, just leave personNext unchanged so the day falls back into the schedule.
+            const today = todayStr();
+            if (finish <= today) {
+              if (!personNext[personId] || personNext[personId] < today) {
+                personNext[personId] = today;
+              }
+            }
+            // else: future completed task — do not touch personNext
           } else {
-            personNext[personId] = finish;
+            // Leave person free on the finish day if capacity remains, otherwise next day
+            const last = daySlices[daySlices.length - 1];
+            if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
+              personNext[personId] = addWorkingDays(finish, 1);
+            } else {
+              personNext[personId] = finish;
+            }
           }
         }
 
