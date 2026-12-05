@@ -285,6 +285,7 @@ export default function App() {
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
   const [showCriticalPath, setShowCriticalPath] = useState(false);
   const [showPredLinks, setShowPredLinks] = useState(false);
+  const [largeBars, setLargeBars] = useState(false);
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string>('');
@@ -1703,6 +1704,9 @@ export default function App() {
               <button onClick={() => setShowPredLinks((s) => !s)} style={{ fontWeight: showPredLinks ? 'bold' : 'normal' }}>
                 {showPredLinks ? 'Pred Links On' : 'Pred Links'}
               </button>
+              <button onClick={() => setLargeBars((s) => !s)} style={{ fontWeight: largeBars ? 'bold' : 'normal', marginLeft: 8 }}>
+                {largeBars ? 'Large Bars On' : 'Large Bars'}
+              </button>
               <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -1793,7 +1797,9 @@ export default function App() {
                 for (const t of tasks) laneOf[t.id] = 0;
               }
               const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
-              const rowHeight = 28 + (numLanes - 1) * 26;
+              const barH = largeBars ? 44 : 22;
+              const laneStep = largeBars ? 48 : 26;
+              const rowHeight = (largeBars ? 52 : 28) + (numLanes - 1) * laneStep;
               return (
                 <div key={p.id} style={{ display: 'flex', marginBottom: 8, alignItems: 'flex-start' }}>
                   <div style={{ width: 160, flexShrink: 0, fontSize: 13, paddingRight: 8, paddingTop: 6 }}>
@@ -1822,6 +1828,7 @@ export default function App() {
                       );
                     })}
                     {tasks.map((t, i) => {
+                      if ((t.pct ?? 0) >= 100) return null;
                       const lane = laneOf[t.id] ?? 0;
                       const slices = t.daySlices && t.daySlices.length > 0
                         ? t.daySlices
@@ -1842,8 +1849,8 @@ export default function App() {
                             position: 'absolute',
                             left: `${leftPct}%`,
                             width: `${widthPct}%`,
-                            top: 4 + lane * 26,
-                            height: 22,
+                            top: 4 + lane * (largeBars ? 48 : 26),
+                            height: largeBars ? 44 : 22,
                             background: selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length]),
                             outline: showCriticalPath && criticalPathIds.has(t.id) ? '2px solid #7f1d1d' : (selectedId === t.id ? '2px solid #1e40af' : 'none'),
                             borderRadius: 3,
@@ -1869,7 +1876,18 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1 }}>{t.label} ({t.hours}h) {t.pct}%</span>
+                          <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10 }}>
+                            {largeBars ? (
+                              <>
+                                <div>{t.label}</div>
+                                <div style={{ fontSize: 9, opacity: 0.9 }}>
+                                  {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
+                                </div>
+                              </>
+                            ) : (
+                              <>{t.label} ({t.hours}h) {t.pct}%</>
+                            )}
+                          </span>
                         </div>
                         );
                       });
@@ -1902,9 +1920,11 @@ export default function App() {
                   for (const t of tasks) laneOf[t.id] = 0;
                 }
                 const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
-                const rowHeight = 28 + (numLanes - 1) * 26;
+                const laneStep = largeBars ? 48 : 26;
+                const rowHeight = (largeBars ? 52 : 28) + (numLanes - 1) * laneStep;
                 const dayWidthPct = 100 / Math.max(totalDays, 1);
                 for (const t of tasks) {
+                  if ((t.pct ?? 0) >= 100) continue;
                   const slices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
                   const first = slices[0];
                   const last = slices[slices.length - 1];
@@ -1913,9 +1933,11 @@ export default function App() {
                   const xStart = startIdx * dayWidthPct + (first.dayCapacity > 0 ? first.offsetHours / first.dayCapacity : 0) * dayWidthPct;
                   const xEnd = endIdx * dayWidthPct + (last.dayCapacity > 0 ? (last.offsetHours + last.hours) / last.dayCapacity : 1) * dayWidthPct;
                   const lane = laneOf[t.id] ?? 0;
-                  pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * 26 + 11 };
+                  const barH = largeBars ? 44 : 22;
+                  const laneStep = largeBars ? 48 : 26;
+                  pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * laneStep + barH / 2 };
                 }
-                yOffset += rowHeight + 8;
+                yOffset += rowHeight + 8 + 2; // +2 for 1px border top+bottom
               }
               const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
               for (const e of edges) {
@@ -1938,6 +1960,10 @@ export default function App() {
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
                 <p style={{ margin: '0 0 12px', fontSize: 13, color: '#475569' }}>
                   Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}
+                  {' · '}
+                  Block: {(() => { const n = nodes.find((n) => n.id === selectedId); if (!n) return '—'; const b = nodes.find((x) => x.id === n.parentNode); return b?.data.label || '—'; })()}
+                  {' · '}
+                  Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1)) : '—'; })()}
                 </p>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                   <div>
