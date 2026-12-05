@@ -283,6 +283,8 @@ export default function App() {
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly'>('package');
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
+  const [showCriticalPath, setShowCriticalPath] = useState(false);
+  const [showPredLinks, setShowPredLinks] = useState(false);
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string>('');
@@ -1213,6 +1215,53 @@ export default function App() {
     return { minDate: min, maxDate: max, totalDays: total, dayLabels: labels };
   }, [filteredScheduled, swimMode]);
 
+  const criticalPathIds = useMemo(() => {
+    if (!showCriticalPath) return new Set<string>();
+    const visible = new Set(filteredScheduled.map((t) => t.id));
+    const preds: Record<string, string[]> = {};
+    filteredScheduled.forEach((t) => (preds[t.id] = []));
+    for (const e of edges) {
+      if ((e.data as any)?.kind === 'priority') continue;
+      if (visible.has(e.source) && visible.has(e.target)) {
+        preds[e.target] = preds[e.target] || [];
+        preds[e.target].push(e.source);
+      }
+    }
+    const duration: Record<string, number> = {};
+    filteredScheduled.forEach((t) => {
+      duration[t.id] = Math.max(1, daysBetween(t.start, t.finish) + 1);
+    });
+    const longest: Record<string, number> = {};
+    const via: Record<string, string | null> = {};
+    const visit = (id: string): number => {
+      if (longest[id] != null) return longest[id];
+      let best = 0;
+      let bestPred: string | null = null;
+      for (const p of preds[id] || []) {
+        if (!visible.has(p)) continue;
+        const d = visit(p);
+        if (d > best) { best = d; bestPred = p; }
+      }
+      longest[id] = best + duration[id];
+      via[id] = bestPred;
+      return longest[id];
+    };
+    let maxId = '';
+    let maxLen = 0;
+    for (const t of filteredScheduled) {
+      const d = visit(t.id);
+      if (d > maxLen) { maxLen = d; maxId = t.id; }
+    }
+    const path = new Set<string>();
+    let cur: string | null = maxId;
+    while (cur) {
+      path.add(cur);
+      cur = via[cur] || null;
+    }
+    return path;
+  }, [showCriticalPath, filteredScheduled, edges]);
+
+
   const tabStyle = (active: boolean) => ({
     background: active ? '#4a6cf7' : undefined,
     color: active ? 'white' : undefined,
@@ -1511,6 +1560,12 @@ export default function App() {
               <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
                 {staggerTasks ? 'Staggered' : 'Single Line'}
               </button>
+              <button onClick={() => setShowCriticalPath((s) => !s)} style={{ fontWeight: showCriticalPath ? 'bold' : 'normal', marginLeft: 8 }}>
+                {showCriticalPath ? 'Critical Path On' : 'Critical Path'}
+              </button>
+              <button onClick={() => setShowPredLinks((s) => !s)} style={{ fontWeight: showPredLinks ? 'bold' : 'normal' }}>
+                {showPredLinks ? 'Pred Links On' : 'Pred Links'}
+              </button>
               <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -1572,6 +1627,13 @@ export default function App() {
                 )}
               </div>
             </div>
+            <svg width="0" height="0" style={{ position: 'absolute' }}>
+              <defs>
+                <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                  <path d="M0,0 L6,3 L0,6 Z" fill="#64748b" />
+                </marker>
+              </defs>
+            </svg>
             {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
               const tasks = p.id === '__unassigned__'
                 ? filteredScheduled.filter((t) => !t.personId)
@@ -1621,6 +1683,37 @@ export default function App() {
                         />
                       );
                     })}
+                    {showPredLinks && tasks.map((t) => {
+                      const predIds = edges
+                        .filter((e) => e.target === t.id && (e.data as any)?.kind !== 'priority')
+                        .map((e) => e.source)
+                        .filter((id) => tasks.some((x) => x.id === id));
+                      if (predIds.length === 0) return null;
+                      const succSlices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
+                      const succStart = succSlices[0];
+                      const succDayIdx = daysBetween(minDate, succStart.date);
+                      const dayWidthPct = 100 / Math.max(totalDays, 1);
+                      const succLeft = succDayIdx * dayWidthPct + (succStart.dayCapacity > 0 ? succStart.offsetHours / succStart.dayCapacity : 0) * dayWidthPct;
+                      const succLane = laneOf[t.id] ?? 0;
+                      return predIds.map((pid) => {
+                        const pred = tasks.find((x) => x.id === pid);
+                        if (!pred) return null;
+                        const predSlices = pred.daySlices && pred.daySlices.length > 0 ? pred.daySlices : [{ date: pred.start, hours: pred.hours, offsetHours: 0, dayCapacity: 8 }];
+                        const predEnd = predSlices[predSlices.length - 1];
+                        const predDayIdx = daysBetween(minDate, predEnd.date);
+                        const predLeft = predDayIdx * dayWidthPct + (predEnd.dayCapacity > 0 ? (predEnd.offsetHours + predEnd.hours) / predEnd.dayCapacity : 1) * dayWidthPct;
+                        const predLane = laneOf[pid] ?? 0;
+                        const x1 = predLeft;
+                        const x2 = succLeft;
+                        const y1 = 4 + predLane * 26 + 11;
+                        const y2 = 4 + succLane * 26 + 11;
+                        return (
+                          <svg key={'link-' + pid + '-' + t.id} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 2 }}>
+                            <line x1={x1 + '%'} y1={y1} x2={x2 + '%'} y2={y2} stroke="#64748b" strokeWidth="1.5" markerEnd="url(#arrow)" />
+                          </svg>
+                        );
+                      });
+                    })}
                     {tasks.map((t, i) => {
                       const lane = laneOf[t.id] ?? 0;
                       const slices = t.daySlices && t.daySlices.length > 0
@@ -1644,7 +1737,8 @@ export default function App() {
                             width: `${widthPct}%`,
                             top: 4 + lane * 26,
                             height: 22,
-                            background: selectedId === t.id ? '#1d4ed8' : barColors[i % barColors.length],
+                            background: selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length]),
+                            outline: showCriticalPath && criticalPathIds.has(t.id) ? '2px solid #7f1d1d' : (selectedId === t.id ? '2px solid #1e40af' : 'none'),
                             borderRadius: 3,
                             color: 'white',
                             fontSize: 10,
@@ -1654,7 +1748,7 @@ export default function App() {
                             overflow: 'hidden',
                             whiteSpace: 'nowrap',
                             cursor: 'pointer',
-                            outline: selectedId === t.id ? '2px solid #1e40af' : 'none',
+
                           }}
                         >
                           <div
