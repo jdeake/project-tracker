@@ -902,6 +902,36 @@ export default function App() {
       }
     }
 
+    // Compute priority levels from priority chains (lower = higher priority)
+    // Level 1: nothing has priority over it, but it has priority over others
+    // Level N: max level of tasks that have priority over it + 1
+    // Unrelated tasks get a high level (lowest priority)
+    const priorityLevel: Record<string, number> = {};
+    const hasPriorityOver = (id: string) => {
+      for (const succ of Object.keys(priorityBefore)) {
+        if (priorityBefore[succ].has(id)) return true;
+      }
+      return false;
+    };
+    const computeLevel = (id: string, visiting: Set<string>): number => {
+      if (priorityLevel[id] !== undefined) return priorityLevel[id];
+      if (visiting.has(id)) return 999;
+      visiting.add(id);
+      const preds = priorityBefore[id];
+      if (!preds || preds.size === 0) {
+        priorityLevel[id] = hasPriorityOver(id) ? 1 : 999;
+      } else {
+        let maxPred = 0;
+        for (const pred of preds) {
+          maxPred = Math.max(maxPred, computeLevel(pred, visiting));
+        }
+        priorityLevel[id] = maxPred + 1;
+      }
+      visiting.delete(id);
+      return priorityLevel[id];
+    };
+    taskNodes.forEach((t) => computeLevel(t.id, new Set()));
+
     const finishMap: Record<string, { date: string; offsetHours: number; dayCapacity: number; fraction: number }> = {};
     // Remaining hours available per person per day (key: personId|YYYY-MM-DD)
     const dayCapacity: Record<string, number> = {};
@@ -947,19 +977,24 @@ export default function App() {
         return earliest;
       };
       ready.sort((a, b) => {
-        // Primary: earliest possible start (max of person free and predecessor finish)
         const aEarliest = earliestPossible(a.id);
         const bEarliest = earliestPossible(b.id);
+        const aPri = priorityLevel[a.id] ?? 999;
+        const bPri = priorityLevel[b.id] ?? 999;
+        // If one has higher priority and can start within one day of the other, prefer it
+        if (aPri !== bPri) {
+          const higherPri = aPri < bPri ? a : b;
+          const lowerPri = aPri < bPri ? b : a;
+          const higherEarliest = aPri < bPri ? aEarliest : bEarliest;
+          const lowerEarliest = aPri < bPri ? bEarliest : aEarliest;
+          if (higherEarliest <= addWorkingDays(lowerEarliest, 1)) {
+            return aPri - bPri;
+          }
+        }
+        // Otherwise earliest start wins (fill capacity)
         if (aEarliest !== bEarliest) return aEarliest.localeCompare(bEarliest);
-        // Tie-break: fewer open priority predecessors
-        const aPriOpen = [...priorityBefore[a.id]].filter((p) => !done.has(p)).length;
-        const bPriOpen = [...priorityBefore[b.id]].filter((p) => !done.has(p)).length;
-        if (aPriOpen !== bPriOpen) return aPriOpen - bPriOpen;
-        // Tie-break: fewer must-finish predecessors
-        const aPreds = mustFinishBefore[a.id].size;
-        const bPreds = mustFinishBefore[b.id].size;
-        if (aPreds !== bPreds) return aPreds - bPreds;
-        return 0;
+        // Final tie-break: fewer must-finish predecessors
+        return mustFinishBefore[a.id].size - mustFinishBefore[b.id].size;
       });
 
       let scheduledAny = false;
