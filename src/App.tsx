@@ -282,6 +282,7 @@ export default function App() {
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly'>('package');
   const [staggerTasks, setStaggerTasks] = useState(false);
+  const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string>('');
@@ -571,20 +572,25 @@ export default function App() {
       if (!params.source || !params.target) return;
       if (!canLink(params.source, params.target)) return;
       pushHistory();
+      const isPriority = linkMode === 'priority';
       setEdges((eds) =>
         addEdge(
           {
             ...params,
             type: 'smoothstep',
-            style: { stroke: '#222', strokeWidth: 2.5 },
-            markerEnd: { type: MarkerType.ArrowClosed },
+            data: { kind: isPriority ? 'priority' : 'predecessor' },
+            style: isPriority
+              ? { stroke: '#2563eb', strokeWidth: 2, strokeDasharray: '6 4' }
+              : { stroke: '#222', strokeWidth: 2.5 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: isPriority ? '#2563eb' : '#222' },
             zIndex: 2000,
+            label: isPriority ? 'priority' : undefined,
           },
           eds
         )
       );
     },
-    [setEdges, pushHistory, canLink]
+    [setEdges, pushHistory, canLink, linkMode]
   );
 
   const getDescendants = useCallback((nodeId: string): string[] => {
@@ -856,10 +862,15 @@ export default function App() {
     const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
     if (taskNodes.length === 0) return [];
 
-    const predEdges = edges;
+    const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
+    const priorityEdges = edges.filter((e) => (e.data as any)?.kind === 'priority');
 
     const mustFinishBefore: Record<string, Set<string>> = {};
-    taskNodes.forEach((t) => (mustFinishBefore[t.id] = new Set()));
+    const priorityBefore: Record<string, Set<string>> = {};
+    taskNodes.forEach((t) => {
+      mustFinishBefore[t.id] = new Set();
+      priorityBefore[t.id] = new Set();
+    });
 
     const getTasksInside = (nodeId: string): string[] => {
       const direct = nodes.filter((n) => n.parentNode === nodeId);
@@ -876,6 +887,15 @@ export default function App() {
           if (succ !== pred) {
             mustFinishBefore[succ].add(pred);
           }
+        }
+      }
+    }
+    for (const edge of priorityEdges) {
+      const predTasks = edge.source.startsWith('task-') ? [edge.source] : getTasksInside(edge.source);
+      const succTasks = edge.target.startsWith('task-') ? [edge.target] : getTasksInside(edge.target);
+      for (const succ of succTasks) {
+        for (const pred of predTasks) {
+          if (succ !== pred) priorityBefore[succ].add(pred);
         }
       }
     }
@@ -916,6 +936,10 @@ export default function App() {
       if (ready.length === 0) break;
 
       ready.sort((a, b) => {
+        // Prefer tasks whose priority predecessors are already done
+        const aPriOpen = [...priorityBefore[a.id]].filter((p) => !done.has(p)).length;
+        const bPriOpen = [...priorityBefore[b.id]].filter((p) => !done.has(p)).length;
+        if (aPriOpen !== bPriOpen) return aPriOpen - bPriOpen;
         const aPreds = mustFinishBefore[a.id].size;
         const bPreds = mustFinishBefore[b.id].size;
         if (aPreds !== bPreds) return aPreds - bPreds;
@@ -1269,6 +1293,9 @@ export default function App() {
           <button style={tabStyle(view === 'departments')} onClick={() => setView('departments')}>Departments</button>
           <button onClick={addPhase}>+ Work Package</button>
           <button onClick={addBlock}>+ Block</button>
+          <span style={{ marginLeft: 8, fontSize: 12 }}>Link:</span>
+          <button onClick={() => setLinkMode('predecessor')} style={{ fontWeight: linkMode === 'predecessor' ? 'bold' : 'normal' }}>Predecessor</button>
+          <button onClick={() => setLinkMode('priority')} style={{ fontWeight: linkMode === 'priority' ? 'bold' : 'normal' }}>Priority</button>
           <button onClick={undo} disabled={history.length === 0}>Undo</button>
           <button
             onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
@@ -1449,6 +1476,12 @@ export default function App() {
             {selectedEdgeId && (
               <div style={{ width: 280, borderLeft: '1px solid #ddd', padding: 12, background: '#fafafa' }}>
                 <h3>Selected Link</h3>
+                <p style={{ fontSize: 13, margin: '4px 0 8px' }}>
+                  Type: {(() => {
+                    const e = edges.find((ed) => ed.id === selectedEdgeId);
+                    return (e?.data as any)?.kind === 'priority' ? 'Priority' : 'Predecessor';
+                  })()}
+                </p>
                 <p>Predecessor → Successor link selected. Arrow points to Successor.</p>
                 <button
                   onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); }}
