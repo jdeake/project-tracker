@@ -902,7 +902,7 @@ export default function App() {
       }
     }
 
-    const finishMap: Record<string, string> = {};
+    const finishMap: Record<string, { date: string; offsetHours: number; dayCapacity: number }> = {};
     // Remaining hours available per person per day (key: personId|YYYY-MM-DD)
     const dayCapacity: Record<string, number> = {};
     const personNext: Record<string, string> = {};
@@ -969,9 +969,18 @@ export default function App() {
           cursor = addWorkingDays(cursor, 1);
         }
 
+        let predOffset = 0;
+        let predDayCap = dailyCap;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (pf && pf > cursor) cursor = pf;
+          if (pf && pf.date > cursor) {
+            cursor = pf.date;
+            predOffset = pf.offsetHours;
+            predDayCap = pf.dayCapacity;
+          } else if (pf && pf.date === cursor && pf.offsetHours > predOffset) {
+            predOffset = pf.offsetHours;
+            predDayCap = pf.dayCapacity;
+          }
         }
 
         const baseHours = getLiveHours(node);
@@ -997,8 +1006,23 @@ export default function App() {
             continue;
           }
           if (!start) start = cursor;
-          const use = Math.min(hoursLeft, remain);
-          const offsetHours = dailyCap - remain;
+          // If this is the predecessor's finish day, don't start before their finish offset
+          let effectiveRemain = remain;
+          let effectiveOffset = dailyCap - remain;
+          if (predOffset > 0 && cursor === (finishMap[Array.from(mustFinishBefore[node.id])[0]]?.date)) {
+            const usedByPred = predOffset;
+            if (usedByPred > effectiveOffset) {
+              effectiveOffset = usedByPred;
+              effectiveRemain = Math.max(0, dailyCap - usedByPred);
+            }
+          }
+          if (effectiveRemain <= 0.01) {
+            cursor = addWorkingDays(cursor, 1);
+            predOffset = 0;
+            continue;
+          }
+          const use = Math.min(hoursLeft, effectiveRemain);
+          const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
           if (personId) consume(personId, cursor, use);
           hoursLeft -= use;
@@ -1008,9 +1032,14 @@ export default function App() {
         if (!start) start = cursor;
 
         // Incomplete work that started before today: show only remaining hours starting today
+        // Skip re-anchor if a predecessor finished on or after the original start (avoids unexplained gaps)
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
-        if (pct < 100 && start < today) {
+        const hasRecentPred = Array.from(mustFinishBefore[node.id]).some((pid) => {
+          const pf = finishMap[pid];
+          return pf && pf.date >= start;
+        });
+        if (pct < 100 && start < today && !hasRecentPred) {
           const remainingFraction = (100 - pct) / 100;
           let remainingHours = (baseHours * instances) * remainingFraction;
           // Rebuild slices from today forward using remaining hours only
@@ -1040,8 +1069,11 @@ export default function App() {
           }
         }
 
-        finishMap[node.id] = finish;
-        if (personId) personNext[personId] = finish; // free again on finish day (remaining capacity)
+        const lastSlice = daySlices[daySlices.length - 1];
+        finishMap[node.id] = lastSlice
+          ? { date: lastSlice.date, offsetHours: lastSlice.offsetHours + lastSlice.hours, dayCapacity: lastSlice.dayCapacity }
+          : { date: finish, offsetHours: 0, dayCapacity: dailyCap };
+        if (personId) personNext[personId] = finish;
 
         const liveName = getLiveLabel(node);
         const displayLabel = node.data.subtitle
