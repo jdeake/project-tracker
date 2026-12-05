@@ -969,20 +969,6 @@ export default function App() {
           cursor = addWorkingDays(cursor, 1);
         }
 
-        let predOffset = 0;
-        let predDayCap = dailyCap;
-        for (const pid of mustFinishBefore[node.id]) {
-          const pf = finishMap[pid];
-          if (pf && pf.date > cursor) {
-            cursor = pf.date;
-            predOffset = pf.offsetHours;
-            predDayCap = pf.dayCapacity;
-          } else if (pf && pf.date === cursor && pf.offsetHours > predOffset) {
-            predOffset = pf.offsetHours;
-            predDayCap = pf.dayCapacity;
-          }
-        }
-
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
         let hoursLeft = baseHours * instances;
@@ -990,6 +976,17 @@ export default function App() {
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
+
+        let predOffset = 0;
+        for (const pid of mustFinishBefore[node.id]) {
+          const pf = finishMap[pid];
+          if (pf && pf.date > cursor) {
+            cursor = pf.date;
+            predOffset = pf.offsetHours;
+          } else if (pf && pf.date === cursor && pf.offsetHours > predOffset) {
+            predOffset = pf.offsetHours;
+          }
+        }
 
         // Walk forward day by day, consuming only remaining capacity
         let start: string | null = null;
