@@ -981,17 +981,16 @@ export default function App() {
         const bEarliest = earliestPossible(b.id);
         const aPri = priorityLevel[a.id] ?? 999;
         const bPri = priorityLevel[b.id] ?? 999;
-        // If one has higher priority and can start within one day of the other, prefer it
+        // Prefer higher priority if it can start on the same day or earlier than the other
         if (aPri !== bPri) {
           const higherEarliest = aPri < bPri ? aEarliest : bEarliest;
           const lowerEarliest = aPri < bPri ? bEarliest : aEarliest;
-          if (higherEarliest <= addWorkingDays(lowerEarliest, 1)) {
+          if (higherEarliest <= lowerEarliest) {
             return aPri - bPri;
           }
         }
-        // Otherwise earliest start wins (fill capacity)
+        // Otherwise earliest start wins (maximize work)
         if (aEarliest !== bEarliest) return aEarliest.localeCompare(bEarliest);
-        // Final tie-break: fewer must-finish predecessors
         return mustFinishBefore[a.id].size - mustFinishBefore[b.id].size;
       });
 
@@ -1015,9 +1014,8 @@ export default function App() {
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
         const pctComplete = node.data.percentComplete ?? 0;
-        // 100% complete tasks consume no capacity and free the person immediately
-        const isComplete = pctComplete >= 100;
-        let hoursLeft = isComplete ? 0 : baseHours * instances;
+        // 100% complete: consume no capacity; schedule reflows around it
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -1156,26 +1154,14 @@ export default function App() {
               fraction: (lastSlice.offsetHours + lastSlice.hours) / lastSlice.dayCapacity,
             }
           : { date: finish, offsetHours: 0, dayCapacity: dailyCap, fraction: 0 };
-        if (personId) {
-          if (isComplete) {
-            // Completed task takes no time.
-            // If it would have started today or earlier, person is free for the rest of today.
-            // If it was in the future, just leave personNext unchanged so the day falls back into the schedule.
-            const today = todayStr();
-            if (finish <= today) {
-              if (!personNext[personId] || personNext[personId] < today) {
-                personNext[personId] = today;
-              }
-            }
-            // else: future completed task — do not touch personNext
+        if (personId && hoursLeft <= 0.01 && daySlices.length === 0) {
+          // Completed (zero-hour) task: do not advance personNext; day stays available
+        } else if (personId) {
+          const last = daySlices[daySlices.length - 1];
+          if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
+            personNext[personId] = addWorkingDays(finish, 1);
           } else {
-            // Leave person free on the finish day if capacity remains, otherwise next day
-            const last = daySlices[daySlices.length - 1];
-            if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
-              personNext[personId] = addWorkingDays(finish, 1);
-            } else {
-              personNext[personId] = finish;
-            }
+            personNext[personId] = finish;
           }
         }
 
