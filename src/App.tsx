@@ -1797,7 +1797,6 @@ export default function App() {
                 for (const t of tasks) laneOf[t.id] = 0;
               }
               const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
-              const barH = largeBars ? 44 : 22;
               const laneStep = largeBars ? 48 : 26;
               const rowHeight = (largeBars ? 52 : 28) + (numLanes - 1) * laneStep;
               return (
