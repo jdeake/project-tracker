@@ -1627,6 +1627,7 @@ export default function App() {
                 )}
               </div>
             </div>
+            <div style={{ position: 'relative' }}>
             <svg width="0" height="0" style={{ position: 'absolute' }}>
               <defs>
                 <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
@@ -1634,7 +1635,7 @@ export default function App() {
                 </marker>
               </defs>
             </svg>
-            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
+            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p, personIdx) => {
               const tasks = p.id === '__unassigned__'
                 ? filteredScheduled.filter((t) => !t.personId)
                 : (tasksByPerson[p.id] || []);
@@ -1682,37 +1683,6 @@ export default function App() {
                           }}
                         />
                       );
-                    })}
-                    {showPredLinks && tasks.map((t) => {
-                      const predIds = edges
-                        .filter((e) => e.target === t.id && (e.data as any)?.kind !== 'priority')
-                        .map((e) => e.source)
-                        .filter((id) => tasks.some((x) => x.id === id));
-                      if (predIds.length === 0) return null;
-                      const succSlices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
-                      const succStart = succSlices[0];
-                      const succDayIdx = daysBetween(minDate, succStart.date);
-                      const dayWidthPct = 100 / Math.max(totalDays, 1);
-                      const succLeft = succDayIdx * dayWidthPct + (succStart.dayCapacity > 0 ? succStart.offsetHours / succStart.dayCapacity : 0) * dayWidthPct;
-                      const succLane = laneOf[t.id] ?? 0;
-                      return predIds.map((pid) => {
-                        const pred = tasks.find((x) => x.id === pid);
-                        if (!pred) return null;
-                        const predSlices = pred.daySlices && pred.daySlices.length > 0 ? pred.daySlices : [{ date: pred.start, hours: pred.hours, offsetHours: 0, dayCapacity: 8 }];
-                        const predEnd = predSlices[predSlices.length - 1];
-                        const predDayIdx = daysBetween(minDate, predEnd.date);
-                        const predLeft = predDayIdx * dayWidthPct + (predEnd.dayCapacity > 0 ? (predEnd.offsetHours + predEnd.hours) / predEnd.dayCapacity : 1) * dayWidthPct;
-                        const predLane = laneOf[pid] ?? 0;
-                        const x1 = predLeft;
-                        const x2 = succLeft;
-                        const y1 = 4 + predLane * 26 + 11;
-                        const y2 = 4 + succLane * 26 + 11;
-                        return (
-                          <svg key={'link-' + pid + '-' + t.id} style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 2 }}>
-                            <line x1={x1 + '%'} y1={y1} x2={x2 + '%'} y2={y2} stroke="#64748b" strokeWidth="1.5" markerEnd="url(#arrow)" />
-                          </svg>
-                        );
-                      });
                     })}
                     {tasks.map((t, i) => {
                       const lane = laneOf[t.id] ?? 0;
@@ -1771,6 +1741,61 @@ export default function App() {
                 </div>
               );
             })}
+            {showPredLinks && (() => {
+              const visiblePeople = [...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person];
+              const pos: Record<string, { xStart: number; xEnd: number; y: number }> = {};
+              let yOffset = 0;
+              for (const p of visiblePeople) {
+                const tasks = p.id === '__unassigned__'
+                  ? filteredScheduled.filter((t) => !t.personId)
+                  : (tasksByPerson[p.id] || []);
+                if (p.id === '__unassigned__' && tasks.length === 0) continue;
+                const laneOf: Record<string, number> = {};
+                if (staggerTasks) {
+                  const lanes: { end: string }[] = [];
+                  const sorted = [...tasks].sort((a, b) => a.start.localeCompare(b.start));
+                  for (const t of sorted) {
+                    let lane = 0;
+                    while (lane < lanes.length && lanes[lane].end >= t.start) lane++;
+                    if (lane === lanes.length) lanes.push({ end: t.finish });
+                    else lanes[lane].end = t.finish;
+                    laneOf[t.id] = lane;
+                  }
+                } else {
+                  for (const t of tasks) laneOf[t.id] = 0;
+                }
+                const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
+                const rowHeight = 28 + (numLanes - 1) * 26;
+                const dayWidthPct = 100 / Math.max(totalDays, 1);
+                for (const t of tasks) {
+                  const slices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
+                  const first = slices[0];
+                  const last = slices[slices.length - 1];
+                  const startIdx = daysBetween(minDate, first.date);
+                  const endIdx = daysBetween(minDate, last.date);
+                  const xStart = startIdx * dayWidthPct + (first.dayCapacity > 0 ? first.offsetHours / first.dayCapacity : 0) * dayWidthPct;
+                  const xEnd = endIdx * dayWidthPct + (last.dayCapacity > 0 ? (last.offsetHours + last.hours) / last.dayCapacity : 1) * dayWidthPct;
+                  const lane = laneOf[t.id] ?? 0;
+                  pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * 26 + 11 };
+                }
+                yOffset += rowHeight + 8;
+              }
+              const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
+              for (const e of edges) {
+                if ((e.data as any)?.kind === 'priority') continue;
+                const a = pos[e.source];
+                const b = pos[e.target];
+                if (a && b) lines.push({ x1: a.xEnd, y1: a.y, x2: b.xStart, y2: b.y, key: e.id });
+              }
+              return (
+                <svg style={{ position: 'absolute', left: 160, top: 0, width: 'calc(100% - 192px)', height: yOffset, pointerEvents: 'none', zIndex: 5 }}>
+                  {lines.map((ln) => (
+                    <line key={ln.key} x1={ln.x1 + '%'} y1={ln.y1} x2={ln.x2 + '%'} y2={ln.y2} stroke="#475569" strokeWidth="1.5" markerEnd="url(#arrow)" />
+                  ))}
+                </svg>
+              );
+            })()}
+            </div>
             {selectedId && nodes.find((n) => n.id === selectedId) && (
               <div style={{ marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1' }}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
