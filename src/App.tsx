@@ -977,15 +977,19 @@ export default function App() {
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
 
-        let predOffset = 0;
+        // Collect the latest predecessor finish constraint
+        let minStartDate = cursor;
+        let minStartOffset = 0;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (pf && pf.date > cursor) {
-            cursor = pf.date;
-            predOffset = pf.offsetHours;
-          } else if (pf && pf.date === cursor && pf.offsetHours > predOffset) {
-            predOffset = pf.offsetHours;
+          if (!pf) continue;
+          if (pf.date > minStartDate || (pf.date === minStartDate && pf.offsetHours > minStartOffset)) {
+            minStartDate = pf.date;
+            minStartOffset = pf.offsetHours;
           }
+        }
+        if (minStartDate > cursor) {
+          cursor = minStartDate;
         }
 
         // Walk forward day by day, consuming only remaining capacity
@@ -1002,22 +1006,20 @@ export default function App() {
             cursor = addWorkingDays(cursor, 1);
             continue;
           }
-          if (!start) start = cursor;
-          // If this is the predecessor's finish day, don't start before their finish offset
+          // On the predecessor's finish day, do not start before their finish offset
           let effectiveRemain = remain;
           let effectiveOffset = dailyCap - remain;
-          if (predOffset > 0 && cursor === (finishMap[Array.from(mustFinishBefore[node.id])[0]]?.date)) {
-            const usedByPred = predOffset;
-            if (usedByPred > effectiveOffset) {
-              effectiveOffset = usedByPred;
-              effectiveRemain = Math.max(0, dailyCap - usedByPred);
+          if (cursor === minStartDate && minStartOffset > 0) {
+            if (minStartOffset > effectiveOffset) {
+              effectiveOffset = minStartOffset;
+              effectiveRemain = Math.max(0, dailyCap - minStartOffset);
             }
           }
           if (effectiveRemain <= 0.01) {
             cursor = addWorkingDays(cursor, 1);
-            predOffset = 0;
             continue;
           }
+          if (!start) start = cursor;
           const use = Math.min(hoursLeft, effectiveRemain);
           const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
@@ -1070,7 +1072,15 @@ export default function App() {
         finishMap[node.id] = lastSlice
           ? { date: lastSlice.date, offsetHours: lastSlice.offsetHours + lastSlice.hours, dayCapacity: lastSlice.dayCapacity }
           : { date: finish, offsetHours: 0, dayCapacity: dailyCap };
-        if (personId) personNext[personId] = finish;
+        if (personId) {
+          // Leave person free on the finish day if capacity remains, otherwise next day
+          const last = daySlices[daySlices.length - 1];
+          if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
+            personNext[personId] = addWorkingDays(finish, 1);
+          } else {
+            personNext[personId] = finish;
+          }
+        }
 
         const liveName = getLiveLabel(node);
         const displayLabel = node.data.subtitle
@@ -1247,13 +1257,28 @@ export default function App() {
   const criticalPathIds = useMemo(() => {
     if (!showCriticalPath) return new Set<string>();
     const visible = new Set(filteredScheduled.map((t) => t.id));
+    // Use the same expanded predecessor relationships the scheduler uses
+    // (includes block-level and work-package-level links expanded to tasks)
     const preds: Record<string, string[]> = {};
     filteredScheduled.forEach((t) => (preds[t.id] = []));
+    // Rebuild expanded preds from edges the same way the scheduler does
+    const getTasksInside = (nodeId: string): string[] => {
+      const direct = nodes.filter((n) => n.parentNode === nodeId);
+      const tasks = direct.filter((n) => n.id.startsWith('task-')).map((n) => n.id);
+      return tasks.concat(direct.flatMap((c) => getTasksInside(c.id)));
+    };
     for (const e of edges) {
       if ((e.data as any)?.kind === 'priority') continue;
-      if (visible.has(e.source) && visible.has(e.target)) {
-        preds[e.target] = preds[e.target] || [];
-        preds[e.target].push(e.source);
+      const predTasks = e.source.startsWith('task-') ? [e.source] : getTasksInside(e.source);
+      const succTasks = e.target.startsWith('task-') ? [e.target] : getTasksInside(e.target);
+      for (const succ of succTasks) {
+        if (!visible.has(succ)) continue;
+        for (const pred of predTasks) {
+          if (succ !== pred && visible.has(pred)) {
+            preds[succ] = preds[succ] || [];
+            if (!preds[succ].includes(pred)) preds[succ].push(pred);
+          }
+        }
       }
     }
     const duration: Record<string, number> = {};
@@ -1288,7 +1313,7 @@ export default function App() {
       cur = via[cur] || null;
     }
     return path;
-  }, [showCriticalPath, filteredScheduled, edges]);
+  }, [showCriticalPath, filteredScheduled, edges, nodes]);
 
 
   const tabStyle = (active: boolean) => ({
