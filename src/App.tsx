@@ -902,7 +902,7 @@ export default function App() {
       }
     }
 
-    const finishMap: Record<string, { date: string; offsetHours: number; dayCapacity: number }> = {};
+    const finishMap: Record<string, { date: string; offsetHours: number; dayCapacity: number; fraction: number }> = {};
     // Remaining hours available per person per day (key: personId|YYYY-MM-DD)
     const dayCapacity: Record<string, number> = {};
     const personNext: Record<string, string> = {};
@@ -977,15 +977,15 @@ export default function App() {
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
 
-        // Latest predecessor finish wins (date + offset on that day)
+        // Latest predecessor finish wins (date + fraction of that day)
         let latestPredDate = cursor;
-        let latestPredOffset = 0;
+        let latestPredFraction = 0;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
           if (!pf) continue;
-          if (pf.date > latestPredDate || (pf.date === latestPredDate && pf.offsetHours > latestPredOffset)) {
+          if (pf.date > latestPredDate || (pf.date === latestPredDate && pf.fraction > latestPredFraction)) {
             latestPredDate = pf.date;
-            latestPredOffset = pf.offsetHours;
+            latestPredFraction = pf.fraction;
           }
         }
         // Force start no earlier than the latest predecessor
@@ -1007,12 +1007,15 @@ export default function App() {
             cursor = addWorkingDays(cursor, 1);
             continue;
           }
-          // On the latest predecessor's finish day, do not start before its finish offset
+          // On the latest predecessor's finish day, do not start before its finish fraction of the day
           let effectiveRemain = remain;
           let effectiveOffset = dailyCap - remain;
-          if (cursor === latestPredDate && latestPredOffset > effectiveOffset) {
-            effectiveOffset = latestPredOffset;
-            effectiveRemain = Math.max(0, dailyCap - latestPredOffset);
+          if (cursor === latestPredDate && latestPredFraction > 0) {
+            const predFinishHours = latestPredFraction * dailyCap;
+            if (predFinishHours > effectiveOffset) {
+              effectiveOffset = predFinishHours;
+              effectiveRemain = Math.max(0, dailyCap - predFinishHours);
+            }
           }
           if (effectiveRemain <= 0.01) {
             cursor = addWorkingDays(cursor, 1);
@@ -1069,8 +1072,13 @@ export default function App() {
 
         const lastSlice = daySlices[daySlices.length - 1];
         finishMap[node.id] = lastSlice
-          ? { date: lastSlice.date, offsetHours: lastSlice.offsetHours + lastSlice.hours, dayCapacity: lastSlice.dayCapacity }
-          : { date: finish, offsetHours: 0, dayCapacity: dailyCap };
+          ? {
+              date: lastSlice.date,
+              offsetHours: lastSlice.offsetHours + lastSlice.hours,
+              dayCapacity: lastSlice.dayCapacity,
+              fraction: (lastSlice.offsetHours + lastSlice.hours) / lastSlice.dayCapacity,
+            }
+          : { date: finish, offsetHours: 0, dayCapacity: dailyCap, fraction: 0 };
         if (personId) {
           // Leave person free on the finish day if capacity remains, otherwise next day
           const last = daySlices[daySlices.length - 1];
