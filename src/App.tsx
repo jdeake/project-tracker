@@ -977,19 +977,20 @@ export default function App() {
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
 
-        // Collect the latest predecessor finish constraint
-        let minStartDate = cursor;
-        let minStartOffset = 0;
+        // Latest predecessor finish wins (date + offset on that day)
+        let latestPredDate = cursor;
+        let latestPredOffset = 0;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
           if (!pf) continue;
-          if (pf.date > minStartDate || (pf.date === minStartDate && pf.offsetHours > minStartOffset)) {
-            minStartDate = pf.date;
-            minStartOffset = pf.offsetHours;
+          if (pf.date > latestPredDate || (pf.date === latestPredDate && pf.offsetHours > latestPredOffset)) {
+            latestPredDate = pf.date;
+            latestPredOffset = pf.offsetHours;
           }
         }
-        if (minStartDate > cursor) {
-          cursor = minStartDate;
+        // Force start no earlier than the latest predecessor
+        if (latestPredDate > cursor) {
+          cursor = latestPredDate;
         }
 
         // Walk forward day by day, consuming only remaining capacity
@@ -1006,14 +1007,12 @@ export default function App() {
             cursor = addWorkingDays(cursor, 1);
             continue;
           }
-          // On the predecessor's finish day, do not start before their finish offset
+          // On the latest predecessor's finish day, do not start before its finish offset
           let effectiveRemain = remain;
           let effectiveOffset = dailyCap - remain;
-          if (cursor === minStartDate && minStartOffset > 0) {
-            if (minStartOffset > effectiveOffset) {
-              effectiveOffset = minStartOffset;
-              effectiveRemain = Math.max(0, dailyCap - minStartOffset);
-            }
+          if (cursor === latestPredDate && latestPredOffset > effectiveOffset) {
+            effectiveOffset = latestPredOffset;
+            effectiveRemain = Math.max(0, dailyCap - latestPredOffset);
           }
           if (effectiveRemain <= 0.01) {
             cursor = addWorkingDays(cursor, 1);
