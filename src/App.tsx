@@ -203,6 +203,12 @@ function nowDateTime(): string {
   return d.toISOString().replace('T', ' ').slice(0, 19);
 }
 
+function addDays(dateStr: string, days: number): string {
+  const d = new Date(dateStr + 'T12:00:00');
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 function daysBetween(a: string, b: string): number {
   const da = new Date(a + 'T00:00:00');
   const db = new Date(b + 'T00:00:00');
