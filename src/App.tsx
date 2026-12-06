@@ -280,7 +280,8 @@ export default function App() {
   const [templates, setTemplates] = useState<TaskTemplate[]>(saved?.templates || defaultTemplates);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
-  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly'>('package');
+  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month'>('package');
+  const [showBlocks, setShowBlocks] = useState(false);
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
   const [showCriticalPath, setShowCriticalPath] = useState(false);
@@ -1088,15 +1089,10 @@ export default function App() {
         }
         if (!start) start = cursor;
 
-        // Incomplete work that started before today: show only remaining hours starting today
-        // Skip re-anchor if a predecessor finished on or after the original start (avoids unexplained gaps)
+        // Incomplete work that started before today: always re-anchor to today (or next work day)
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
-        const hasRecentPred = Array.from(mustFinishBefore[node.id]).some((pid) => {
-          const pf = finishMap[pid];
-          return pf && pf.date >= start;
-        });
-        if (pct < 100 && start < today && !hasRecentPred) {
+        if (pct < 100 && start < today) {
           const remainingFraction = (100 - pct) / 100;
           let remainingHours = (baseHours * instances) * remainingFraction;
           // Rebuild slices from today forward using remaining hours only
@@ -1248,6 +1244,10 @@ export default function App() {
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
       if (swimMode === 'weekly') return workDays.some((d) => t.start <= d && d <= t.finish);
+      if (swimMode === 'month') {
+        const monthEnd = addDays(today, 30);
+        return t.start <= monthEnd && t.finish >= today;
+      }
       return true;
     });
   }, [scheduledTasks, filterPerson, filterPhase, filterBlock, swimMode, nodes]);
@@ -1309,6 +1309,14 @@ export default function App() {
       const start = yesterday;
       const end = tomorrow;
       const allDays = [yesterday, today, tomorrow];
+      const total = Math.max(daysBetween(start, end), 1);
+      return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
+    }
+    // Month: next 30 calendar days
+    if (swimMode === 'month') {
+      const start = today;
+      const end = addDays(today, 30);
+      const allDays = getDaysInRange(start, end);
       const total = Math.max(daysBetween(start, end), 1);
       return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
     }
@@ -1689,12 +1697,14 @@ export default function App() {
               {swimMode === 'daily' && `Yesterday / Today / Tomorrow`}
               {swimMode === 'weekly' && `Next 5 Work Days`}
               {swimMode === 'package' && 'Whole Package'}
+              {swimMode === 'month' && 'Next 30 Days'}
             </h2>
             <div style={{ marginBottom: 12, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
               <span>View:</span>
               <button onClick={() => setSwimMode('package')} style={{ fontWeight: swimMode === 'package' ? 'bold' : 'normal' }}>Whole Package</button>
               <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Yest/Today/Tom)</button>
               <button onClick={() => setSwimMode('weekly')} style={{ fontWeight: swimMode === 'weekly' ? 'bold' : 'normal' }}>Weekly (Next 5 Work Days)</button>
+              <button onClick={() => setSwimMode('month')} style={{ fontWeight: swimMode === 'month' ? 'bold' : 'normal' }}>30 Days</button>
               <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
                 {staggerTasks ? 'Staggered' : 'Single Line'}
               </button>
@@ -1706,6 +1716,9 @@ export default function App() {
               </button>
               <button onClick={() => setLargeBars((s) => !s)} style={{ fontWeight: largeBars ? 'bold' : 'normal', marginLeft: 8 }}>
                 {largeBars ? 'Large Bars On' : 'Large Bars'}
+              </button>
+              <button onClick={() => setShowBlocks((s) => !s)} style={{ fontWeight: showBlocks ? 'bold' : 'normal', marginLeft: 8 }}>
+                {showBlocks ? 'Blocks On' : 'Blocks'}
               </button>
               <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPerson} onChange={(e) => setFilterPerson(e.target.value)}>
                 <option value="">All People</option>
@@ -1777,10 +1790,40 @@ export default function App() {
               </defs>
             </svg>
             {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
-              const tasks = p.id === '__unassigned__'
+              const rawTasks = p.id === '__unassigned__'
                 ? filteredScheduled.filter((t) => !t.personId)
                 : (tasksByPerson[p.id] || []);
-              if (p.id === '__unassigned__' && tasks.length === 0) return null;
+              if (p.id === '__unassigned__' && rawTasks.length === 0) return null;
+              // Blocks view: one bar per block spanning its tasks
+              const tasks = showBlocks
+                ? (() => {
+                    const byBlock = new Map<string, ScheduledTask[]>();
+                    for (const t of rawTasks) {
+                      const node = nodes.find((n) => n.id === t.id);
+                      const blockId = node?.parentNode || t.id;
+                      if (!byBlock.has(blockId)) byBlock.set(blockId, []);
+                      byBlock.get(blockId)!.push(t);
+                    }
+                    return Array.from(byBlock.entries()).map(([blockId, ts]) => {
+                      const block = nodes.find((n) => n.id === blockId);
+                      const start = ts.reduce((m, t) => (t.start < m ? t.start : m), ts[0].start);
+                      const finish = ts.reduce((m, t) => (t.finish > m ? t.finish : m), ts[0].finish);
+                      const hours = ts.reduce((s, t) => s + t.hours, 0);
+                      const pct = Math.round(ts.reduce((s, t) => s + t.pct, 0) / ts.length);
+                      return {
+                        id: blockId,
+                        label: block?.data.label || ts[0].label,
+                        personId: p.id === '__unassigned__' ? undefined : p.id,
+                        start,
+                        finish,
+                        hours,
+                        pct,
+                        workPackage: ts[0].workPackage,
+                        daySlices: [{ date: start, hours, offsetHours: 0, dayCapacity: 8 }],
+                      } as ScheduledTask;
+                    });
+                  })()
+                : rawTasks;
               // Assign sub-lanes: staggered = overlapping tasks get their own row; single line = all on lane 0
               const laneOf: Record<string, number> = {};
               if (staggerTasks) {
