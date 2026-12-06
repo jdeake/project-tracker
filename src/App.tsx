@@ -1827,7 +1827,6 @@ export default function App() {
                       );
                     })}
                     {tasks.map((t, i) => {
-                      if ((t.pct ?? 0) >= 100) return null;
                       const lane = laneOf[t.id] ?? 0;
                       const slices = t.daySlices && t.daySlices.length > 0
                         ? t.daySlices
@@ -1923,7 +1922,6 @@ export default function App() {
                 const rowHeight = (largeBars ? 52 : 28) + (numLanes - 1) * laneStep;
                 const dayWidthPct = 100 / Math.max(totalDays, 1);
                 for (const t of tasks) {
-                  if ((t.pct ?? 0) >= 100) continue;
                   const slices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
                   const first = slices[0];
                   const last = slices[slices.length - 1];
