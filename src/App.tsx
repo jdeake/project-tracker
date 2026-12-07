@@ -1914,28 +1914,32 @@ export default function App() {
                 <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
-              <select
-                multiple
-                onMouseDown={focusAndStop}
-                onKeyDown={stopKey}
-                onClick={(e) => e.stopPropagation()}
-                value={filterBlock}
-                onChange={(e) => setFilterBlock(Array.from(e.target.selectedOptions, (o) => o.value))}
-                style={{ minWidth: 120, height: 60 }}
-              >
-                {(filterPhase ? blocksInPhase(filterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
-              </select>
-              <select
-                multiple
-                onMouseDown={focusAndStop}
-                onKeyDown={stopKey}
-                onClick={(e) => e.stopPropagation()}
-                value={filterSubtitle}
-                onChange={(e) => setFilterSubtitle(Array.from(e.target.selectedOptions, (o) => o.value))}
-                style={{ minWidth: 100, height: 60 }}
-              >
-                {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 120, textAlign: 'left' }}>
+                  Blocks {filterBlock.length > 0 ? `(${filterBlock.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setFilterBlock([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {(filterPhase ? blocksInPhase(filterPhase) : blocks).map((b) => (
+                    <label key={b.id} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={filterBlock.includes(b.id)} onChange={(e) => setFilterBlock(e.target.checked ? [...filterBlock, b.id] : filterBlock.filter((x) => x !== b.id))} /> {b.data.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
+                  Subtitles {filterSubtitle.length > 0 ? `(${filterSubtitle.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 120 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setFilterSubtitle([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => (
+                    <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={filterSubtitle.includes(s)} onChange={(e) => setFilterSubtitle(e.target.checked ? [...filterSubtitle, s] : filterSubtitle.filter((x) => x !== s))} /> {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
             </div>
             {swimMode === 'weekly' && (
               <div style={{ marginBottom: 8, fontSize: 13, color: '#444' }}>
@@ -2326,28 +2330,32 @@ export default function App() {
                 <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
-              <select
-                multiple
-                onMouseDown={focusAndStop}
-                onKeyDown={stopKey}
-                onClick={(e) => e.stopPropagation()}
-                value={listFilterBlock}
-                onChange={(e) => setListFilterBlock(Array.from(e.target.selectedOptions, (o) => o.value))}
-                style={{ minWidth: 120, height: 60 }}
-              >
-                {(listFilterPhase ? blocksInPhase(listFilterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
-              </select>
-              <select
-                multiple
-                onMouseDown={focusAndStop}
-                onKeyDown={stopKey}
-                onClick={(e) => e.stopPropagation()}
-                value={listFilterSubtitle}
-                onChange={(e) => setListFilterSubtitle(Array.from(e.target.selectedOptions, (o) => o.value))}
-                style={{ minWidth: 100, height: 60 }}
-              >
-                {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => <option key={s} value={s}>{s}</option>)}
-              </select>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 120, textAlign: 'left' }}>
+                  Blocks {listFilterBlock.length > 0 ? `(${listFilterBlock.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setListFilterBlock([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {(listFilterPhase ? blocksInPhase(listFilterPhase) : blocks).map((b) => (
+                    <label key={b.id} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={listFilterBlock.includes(b.id)} onChange={(e) => setListFilterBlock(e.target.checked ? [...listFilterBlock, b.id] : listFilterBlock.filter((x) => x !== b.id))} /> {b.data.label}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
+                  Subtitles {listFilterSubtitle.length > 0 ? `(${listFilterSubtitle.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 120 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setListFilterSubtitle([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => (
+                    <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={listFilterSubtitle.includes(s)} onChange={(e) => setListFilterSubtitle(e.target.checked ? [...listFilterSubtitle, s] : listFilterSubtitle.filter((x) => x !== s))} /> {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
                 <input type="checkbox" checked={hideComplete} onChange={(e) => setHideComplete(e.target.checked)} />
                 Hide 100% complete
