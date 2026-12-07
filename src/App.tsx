@@ -890,36 +890,23 @@ export default function App() {
 
     const newAssignments: Record<string, string | undefined> = {};
 
-    for (const string of strings) {
-      // Group tasks in this string by group
-      const byGroup: Record<string, Node<TaskData>[]> = {};
-      for (const t of string) {
-        const tmplId = t.data.templateId;
-        const group = tmplId ? templateToGroup[tmplId] : undefined;
-        if (!group) continue;
-        if (!byGroup[group.id]) byGroup[group.id] = [];
-        byGroup[group.id].push(t);
-      }
+    // Assign each task independently to balance hours across people
+    for (const t of taskNodes) {
+      if (!overwrite && t.data.personId) continue;
+      const tmplId = t.data.templateId;
+      const group = tmplId ? templateToGroup[tmplId] : undefined;
+      if (!group || group.members.length === 0) continue;
 
-      for (const [gid, groupTasks] of Object.entries(byGroup)) {
-        const group = groups.find((g) => g.id === gid);
-        if (!group || group.members.length === 0) continue;
+      // Sort members by priority (lower better), then by current hours
+      const sorted = [...group.members].sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return (personHours[a.personId] || 0) - (personHours[b.personId] || 0);
+      });
 
-        // Sort members by priority (lower better), then by current hours
-        const sorted = [...group.members].sort((a, b) => {
-          if (a.priority !== b.priority) return a.priority - b.priority;
-          return (personHours[a.personId] || 0) - (personHours[b.personId] || 0);
-        });
-
-        // Prefer one person for the whole group in this string
-        const chosen = sorted[0].personId;
-        for (const t of groupTasks) {
-          if (!overwrite && t.data.personId) continue;
-          newAssignments[t.id] = chosen;
-          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
-          personHours[chosen] = (personHours[chosen] || 0) + hrs;
-        }
-      }
+      const chosen = sorted[0].personId;
+      newAssignments[t.id] = chosen;
+      const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
+      personHours[chosen] = (personHours[chosen] || 0) + hrs;
     }
 
     setNodes((nds) =>
