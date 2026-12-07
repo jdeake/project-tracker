@@ -1933,7 +1933,17 @@ export default function App() {
                 </button>
                 <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 120 }}>
                   <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setFilterSubtitle([])} style={{ fontSize: 10 }}>Clear</button></div>
-                  {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => (
+                  {Array.from(new Set(nodes.filter((n) => {
+                    if (!n.id.startsWith('task-') || !n.data.subtitle) return false;
+                    if (filterBlock.length === 0) return true;
+                    let cur = n;
+                    while (cur) {
+                      if (filterBlock.includes(cur.id)) return true;
+                      if (!cur.parentNode) break;
+                      cur = nodes.find((x) => x.id === cur.parentNode);
+                    }
+                    return false;
+                  }).map((n) => n.data.subtitle!))).map((s) => (
                     <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
                       <input type="checkbox" checked={filterSubtitle.includes(s)} onChange={(e) => setFilterSubtitle(e.target.checked ? [...filterSubtitle, s] : filterSubtitle.filter((x) => x !== s))} /> {s}
                     </label>
@@ -2349,7 +2359,17 @@ export default function App() {
                 </button>
                 <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 120 }}>
                   <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setListFilterSubtitle([])} style={{ fontSize: 10 }}>Clear</button></div>
-                  {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => (
+                  {Array.from(new Set(nodes.filter((n) => {
+                    if (!n.id.startsWith('task-') || !n.data.subtitle) return false;
+                    if (listFilterBlock.length === 0) return true;
+                    let cur = n;
+                    while (cur) {
+                      if (listFilterBlock.includes(cur.id)) return true;
+                      if (!cur.parentNode) break;
+                      cur = nodes.find((x) => x.id === cur.parentNode);
+                    }
+                    return false;
+                  }).map((n) => n.data.subtitle!))).map((s) => (
                     <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
                       <input type="checkbox" checked={listFilterSubtitle.includes(s)} onChange={(e) => setListFilterSubtitle(e.target.checked ? [...listFilterSubtitle, s] : listFilterSubtitle.filter((x) => x !== s))} /> {s}
                     </label>
