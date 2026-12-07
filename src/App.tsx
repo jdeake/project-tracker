@@ -61,6 +61,16 @@ type TaskTemplate = {
   name: string;
   estimatedHours: number;
 };
+type GroupMember = {
+  personId: string;
+  priority: number; // 1 = highest
+};
+type Group = {
+  id: string;
+  name: string;
+  templateIds: string[];
+  members: GroupMember[];
+};
 type TaskData = {
   label: string;
   personId?: string;
@@ -284,6 +294,7 @@ export default function App() {
   const [departments, setDepartments] = useState<Department[]>(saved?.departments || defaultDepartments);
   const [people, setPeople] = useState<Person[]>(saved?.people || defaultPeople);
   const [templates, setTemplates] = useState<TaskTemplate[]>(saved?.templates || defaultTemplates);
+  const [groups, setGroups] = useState<Group[]>(saved?.groups || []);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month'>('package');
@@ -321,11 +332,12 @@ export default function App() {
         departments: JSON.parse(JSON.stringify(departments)),
         people: JSON.parse(JSON.stringify(people)),
         templates: JSON.parse(JSON.stringify(templates)),
+        groups: JSON.parse(JSON.stringify(groups)),
         baselines: JSON.parse(JSON.stringify(baselines)),
       };
       return [...h, snap].slice(-30);
     });
-  }, [nodes, edges, departments, people, templates, baselines]);
+  }, [nodes, edges, departments, people, templates, groups, baselines]);
 
   const undo = useCallback(() => {
     if (history.length === 0) return;
@@ -336,6 +348,7 @@ export default function App() {
     setDepartments(prev.departments);
     setPeople(prev.people);
     setTemplates(prev.templates);
+    setGroups(prev.groups || []);
     setBaselines(prev.baselines);
     setSelectedId(null);
     setSelectedEdgeId(null);
@@ -439,7 +452,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const data = { nodes, edges, departments, people, templates, baselines };
+    const data = { nodes, edges, departments, people, templates, groups, baselines };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
     }
@@ -448,7 +461,7 @@ export default function App() {
     } catch (e) {
       console.warn('Could not save to localStorage', e);
     }
-  }, [nodes, edges, departments, people, templates, baselines]);
+  }, [nodes, edges, departments, people, templates, groups, baselines]);
 
   useEffect(() => {
     if ((window as any).electronAPI?.loadData) {
@@ -460,6 +473,7 @@ export default function App() {
             setDepartments(data.departments || defaultDepartments);
             setPeople(data.people || defaultPeople);
             setTemplates(data.templates || defaultTemplates);
+            setGroups(data.groups || []);
             setBaselines(data.baselines || []);
             setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 100);
           }
@@ -504,7 +518,7 @@ export default function App() {
   };
 
   const manualSave = () => {
-    const data = { nodes, edges, departments, people, templates, baselines };
+    const data = { nodes, edges, departments, people, templates, groups, baselines };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
     }
@@ -517,7 +531,7 @@ export default function App() {
   };
 
   const saveToFile = () => {
-    const data = { nodes, edges, departments, people, templates, baselines };
+    const data = { nodes, edges, departments, people, templates, groups, baselines };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -540,6 +554,7 @@ export default function App() {
           setDepartments(data.departments || defaultDepartments);
           setPeople(data.people || defaultPeople);
           setTemplates(data.templates || defaultTemplates);
+          setGroups(data.groups || []);
           setBaselines(data.baselines || []);
           setSelectedId(null);
           setSelectedEdgeId(null);
@@ -813,6 +828,110 @@ export default function App() {
       nds.map((n) =>
         idsToUpdate.includes(n.id) ? { ...n, data: { ...n.data, personId } } : n
       )
+    );
+  };
+
+  // Auto-assign people to tasks based on groups, priority, and string ownership
+  const runAutoAssign = (overwrite: boolean) => {
+    pushHistory();
+    const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
+    const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
+
+    // Build predecessor adjacency (undirected for string detection)
+    const adj: Record<string, Set<string>> = {};
+    taskNodes.forEach((t) => { adj[t.id] = new Set(); });
+    predEdges.forEach((e) => {
+      if (adj[e.source] && adj[e.target]) {
+        adj[e.source].add(e.target);
+        adj[e.target].add(e.source);
+      }
+    });
+
+    // Find strings (connected components)
+    const visited = new Set<string>();
+    const strings: Node<TaskData>[][] = [];
+    for (const t of taskNodes) {
+      if (visited.has(t.id)) continue;
+      const stack = [t.id];
+      const component: Node<TaskData>[] = [];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if (visited.has(cur)) continue;
+        visited.add(cur);
+        const node = taskNodes.find((n) => n.id === cur);
+        if (node) component.push(node);
+        for (const nb of adj[cur] || []) {
+          if (!visited.has(nb)) stack.push(nb);
+        }
+      }
+      if (component.length) strings.push(component);
+    }
+
+    // Map templateId -> group
+    const templateToGroup: Record<string, Group> = {};
+    groups.forEach((g) => {
+      g.templateIds.forEach((tid) => { templateToGroup[tid] = g; });
+    });
+
+    // Track assigned hours per person
+    const personHours: Record<string, number> = {};
+    people.forEach((p) => { personHours[p.id] = 0; });
+
+    // Count existing assignments if not overwriting
+    if (!overwrite) {
+      taskNodes.forEach((t) => {
+        const pid = t.data.personId;
+        if (pid) {
+          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
+          personHours[pid] = (personHours[pid] || 0) + hrs;
+        }
+      });
+    }
+
+    const newAssignments: Record<string, string | undefined> = {};
+
+    for (const string of strings) {
+      // Group tasks in this string by group
+      const byGroup: Record<string, Node<TaskData>[]> = {};
+      for (const t of string) {
+        const tmplId = t.data.templateId;
+        const group = tmplId ? templateToGroup[tmplId] : undefined;
+        if (!group) continue;
+        if (!byGroup[group.id]) byGroup[group.id] = [];
+        byGroup[group.id].push(t);
+      }
+
+      for (const [gid, groupTasks] of Object.entries(byGroup)) {
+        const group = groups.find((g) => g.id === gid);
+        if (!group || group.members.length === 0) continue;
+
+        // Sort members by priority (lower better), then by current hours
+        const sorted = [...group.members].sort((a, b) => {
+          if (a.priority !== b.priority) return a.priority - b.priority;
+          return (personHours[a.personId] || 0) - (personHours[b.personId] || 0);
+        });
+
+        // Prefer one person for the whole group in this string
+        const chosen = sorted[0].personId;
+        for (const t of groupTasks) {
+          if (!overwrite && t.data.personId) continue;
+          newAssignments[t.id] = chosen;
+          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
+          personHours[chosen] = (personHours[chosen] || 0) + hrs;
+        }
+      }
+    }
+
+    setNodes((nds) =>
+      nds.map((n) => {
+        if (newAssignments[n.id] !== undefined) {
+          return { ...n, data: { ...n.data, personId: newAssignments[n.id] } };
+        }
+        if (overwrite && n.id.startsWith('task-')) {
+          return { ...n, data: { ...n.data, personId: undefined } };
+        }
+        return n;
+      })
     );
   };
 
@@ -1510,6 +1629,8 @@ export default function App() {
           >
             Delete
           </button>
+          <button onClick={() => runAutoAssign(false)}>Auto Assign</button>
+          <button onClick={() => runAutoAssign(true)}>Reassign All</button>
           <button onClick={() => { setBaselineName(`Baseline ${baselines.length + 1}`); setBaselineModal(true); }}>Cut Baseline</button>
           <button onClick={clearSaved} style={{ marginLeft: 8, background: '#dc2626', color: 'white' }}>Clear Saved</button>
           <span style={{ marginLeft: 'auto' }}>Total Cost: ${totalCost.toFixed(0)}</span>
@@ -2356,6 +2477,87 @@ export default function App() {
               </div>
             ))}
             <button onClick={() => setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }])}>+ Template</button>
+
+            <h2 style={{ marginTop: 32 }}>Groups</h2>
+            <p style={{ fontSize: 13, color: '#555', marginBottom: 12 }}>
+              Groups collect templates. People in a group get a priority (1 = primary). Auto Assign uses this to place people on tasks.
+            </p>
+            {groups.map((g) => (
+              <div key={g.id} style={{ border: '1px solid #e2e8f0', borderRadius: 6, padding: 12, marginBottom: 12 }}>
+                <input
+                  value={g.name}
+                  onChange={(e) => setGroups((gs) => gs.map((x) => x.id === g.id ? { ...x, name: e.target.value } : x))}
+                  onMouseDown={focusAndStop}
+                  onKeyDown={stopKey}
+                  style={{ fontWeight: 'bold', marginBottom: 8 }}
+                />
+                <div style={{ fontSize: 13, marginBottom: 6 }}>Templates:</div>
+                {templates.map((tmpl) => (
+                  <label key={tmpl.id} style={{ display: 'inline-block', marginRight: 12, fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={g.templateIds.includes(tmpl.id)}
+                      onChange={(e) => {
+                        setGroups((gs) => gs.map((x) => {
+                          if (x.id !== g.id) return x;
+                          const ids = e.target.checked
+                            ? [...x.templateIds, tmpl.id]
+                            : x.templateIds.filter((id) => id !== tmpl.id);
+                          return { ...x, templateIds: ids };
+                        }));
+                      }}
+                    />
+                    {tmpl.name}
+                  </label>
+                ))}
+                <div style={{ fontSize: 13, marginTop: 8, marginBottom: 6 }}>People (priority 1 = primary):</div>
+                {people.map((person) => {
+                  const member = g.members.find((m) => m.personId === person.id);
+                  return (
+                    <div key={person.id} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4, fontSize: 13 }}>
+                      <input
+                        type="checkbox"
+                        checked={!!member}
+                        onChange={(e) => {
+                          setGroups((gs) => gs.map((x) => {
+                            if (x.id !== g.id) return x;
+                            const members = e.target.checked
+                              ? [...x.members, { personId: person.id, priority: 1 }]
+                              : x.members.filter((m) => m.personId !== person.id);
+                            return { ...x, members };
+                          }));
+                        }}
+                      />
+                      <span style={{ width: 100 }}>{person.name}</span>
+                      {member && (
+                        <input
+                          type="number"
+                          min="1"
+                          value={member.priority}
+                          onChange={(e) => {
+                            const v = Number(e.target.value) || 1;
+                            setGroups((gs) => gs.map((x) => {
+                              if (x.id !== g.id) return x;
+                              return { ...x, members: x.members.map((m) => m.personId === person.id ? { ...m, priority: v } : m) };
+                            }));
+                          }}
+                          onMouseDown={focusAndStop}
+                          onKeyDown={stopKey}
+                          style={{ width: 50 }}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+                <button
+                  onClick={() => setGroups((gs) => gs.filter((x) => x.id !== g.id))}
+                  style={{ marginTop: 8, background: '#dc2626', color: 'white', fontSize: 12 }}
+                >
+                  Delete Group
+                </button>
+              </div>
+            ))}
+            <button onClick={() => setGroups((gs) => [...gs, { id: `grp-${Date.now()}`, name: 'New Group', templateIds: [], members: [] }])}>+ Group</button>
           </div>
         )}
 
