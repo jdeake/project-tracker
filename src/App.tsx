@@ -890,17 +890,69 @@ export default function App() {
 
     const newAssignments: Record<string, string | undefined> = {};
 
-    // Assign each task independently to balance hours across people
-    for (const t of taskNodes) {
+    // Compute priority levels (lower = higher priority)
+    const priorityEdges = edges.filter((e) => (e.data as any)?.kind === 'priority');
+    const priorityBefore: Record<string, Set<string>> = {};
+    taskNodes.forEach((t) => { priorityBefore[t.id] = new Set(); });
+    const getTasksInside = (nodeId: string): string[] => {
+      const direct = nodes.filter((n) => n.parentNode === nodeId);
+      const tasks = direct.filter((n) => n.id.startsWith('task-')).map((n) => n.id);
+      return tasks.concat(direct.flatMap((c) => getTasksInside(c.id)));
+    };
+    for (const edge of priorityEdges) {
+      const predTasks = edge.source.startsWith('task-') ? [edge.source] : getTasksInside(edge.source);
+      const succTasks = edge.target.startsWith('task-') ? [edge.target] : getTasksInside(edge.target);
+      for (const succ of succTasks) {
+        for (const pred of predTasks) {
+          if (succ !== pred) priorityBefore[succ].add(pred);
+        }
+      }
+    }
+    const priorityLevel: Record<string, number> = {};
+    const hasPriorityOver = (id: string) => {
+      for (const succ of Object.keys(priorityBefore)) {
+        if (priorityBefore[succ].has(id)) return true;
+      }
+      return false;
+    };
+    const computeLevel = (id: string, visiting: Set<string>): number => {
+      if (priorityLevel[id] !== undefined) return priorityLevel[id];
+      if (visiting.has(id)) return 999;
+      visiting.add(id);
+      const preds = priorityBefore[id];
+      if (!preds || preds.size === 0) {
+        priorityLevel[id] = hasPriorityOver(id) ? 1 : 999;
+      } else {
+        let maxPred = 0;
+        for (const pred of preds) {
+          maxPred = Math.max(maxPred, computeLevel(pred, visiting));
+        }
+        priorityLevel[id] = maxPred + 1;
+      }
+      visiting.delete(id);
+      return priorityLevel[id];
+    };
+    taskNodes.forEach((t) => computeLevel(t.id, new Set()));
+
+    // Sort tasks by priority level (high priority first), then assign to least-loaded person
+    const sortedTasks = [...taskNodes].sort((a, b) => {
+      const pa = priorityLevel[a.id] ?? 999;
+      const pb = priorityLevel[b.id] ?? 999;
+      return pa - pb;
+    });
+
+    for (const t of sortedTasks) {
       if (!overwrite && t.data.personId) continue;
       const tmplId = t.data.templateId;
       const group = tmplId ? templateToGroup[tmplId] : undefined;
       if (!group || group.members.length === 0) continue;
 
-      // Sort members by priority (lower better), then by current hours
+      // Sort by current hours first (balance load), then by priority as tiebreaker
       const sorted = [...group.members].sort((a, b) => {
-        if (a.priority !== b.priority) return a.priority - b.priority;
-        return (personHours[a.personId] || 0) - (personHours[b.personId] || 0);
+        const ha = personHours[a.personId] || 0;
+        const hb = personHours[b.personId] || 0;
+        if (ha !== hb) return ha - hb;
+        return a.priority - b.priority;
       });
 
       const chosen = sorted[0].personId;
