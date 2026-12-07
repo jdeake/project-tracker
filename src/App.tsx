@@ -307,10 +307,12 @@ export default function App() {
   const [largeBars, setLargeBars] = useState(false);
   const [filterPerson, setFilterPerson] = useState<string>('');
   const [filterPhase, setFilterPhase] = useState<string>('');
-  const [filterBlock, setFilterBlock] = useState<string>('');
+  const [filterBlock, setFilterBlock] = useState<string[]>([]);
+  const [filterSubtitle, setFilterSubtitle] = useState<string[]>([]);
   const [listFilterPerson, setListFilterPerson] = useState<string>('');
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
-  const [listFilterBlock, setListFilterBlock] = useState<string>('');
+  const [listFilterBlock, setListFilterBlock] = useState<string[]>([]);
+  const [listFilterSubtitle, setListFilterSubtitle] = useState<string[]>([]);
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
   const [hideComplete, setHideComplete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1394,17 +1396,22 @@ export default function App() {
     const workDays = nextWorkDays(5);
     return scheduledTasks.filter((t) => {
       if (filterPerson && t.personId !== filterPerson) return false;
-      if (filterPhase || filterBlock) {
+      if (filterPhase || filterBlock.length > 0) {
         let cur = nodes.find((n) => n.id === t.id);
         let inPhase = !filterPhase;
-        let inBlock = !filterBlock;
+        let inBlock = filterBlock.length === 0;
         while (cur) {
           if (filterPhase && cur.id === filterPhase) inPhase = true;
-          if (filterBlock && cur.id === filterBlock) inBlock = true;
+          if (filterBlock.length > 0 && filterBlock.includes(cur.id)) inBlock = true;
           if (!cur.parentNode) break;
           cur = nodes.find((n) => n.id === cur.parentNode);
         }
         if (!inPhase || !inBlock) return false;
+      }
+      if (filterSubtitle.length > 0) {
+        const node = nodes.find((n) => n.id === t.id);
+        const sub = node?.data.subtitle || '';
+        if (!filterSubtitle.includes(sub)) return false;
       }
       if (swimMode === 'daily') {
         if (t.start <= today && today <= t.finish) return true;
@@ -1418,7 +1425,7 @@ export default function App() {
       }
       return true;
     });
-  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, swimMode, nodes]);
+  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, swimMode, nodes]);
 
   const tasksByPerson = useMemo(() => {
     const map: Record<string, ScheduledTask[]> = {};
@@ -1434,17 +1441,22 @@ export default function App() {
     return scheduledTasks
       .filter((t) => {
         if (listFilterPerson && t.personId !== listFilterPerson) return false;
-        if (listFilterPhase || listFilterBlock) {
+        if (listFilterPhase || listFilterBlock.length > 0) {
           let cur = nodes.find((n) => n.id === t.id);
           let inPhase = !listFilterPhase;
-          let inBlock = !listFilterBlock;
+          let inBlock = listFilterBlock.length === 0;
           while (cur) {
             if (listFilterPhase && cur.id === listFilterPhase) inPhase = true;
-            if (listFilterBlock && cur.id === listFilterBlock) inBlock = true;
+            if (listFilterBlock.length > 0 && listFilterBlock.includes(cur.id)) inBlock = true;
             if (!cur.parentNode) break;
             cur = nodes.find((n) => n.id === cur.parentNode);
           }
           if (!inPhase || !inBlock) return false;
+        }
+        if (listFilterSubtitle.length > 0) {
+          const node = nodes.find((n) => n.id === t.id);
+          const sub = node?.data.subtitle || '';
+          if (!listFilterSubtitle.includes(sub)) return false;
         }
         if (hideComplete) {
           const node = nodes.find((n) => n.id === t.id);
@@ -1453,7 +1465,7 @@ export default function App() {
         return true;
       })
       .sort((a, b) => a.start.localeCompare(b.start));
-  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, hideComplete, nodes]);
+  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, listFilterSubtitle, hideComplete, nodes]);
 
   const blA = baselines.find((b) => b.id === baselineA);
   const blB = baselines.find((b) => b.id === baselineB);
@@ -1590,13 +1602,13 @@ export default function App() {
   const baselineSummary = useMemo(() => {
     if (!blA || !blB) return null;
     const matchesFilter = (taskId: string) => {
-      if (!listFilterPhase && !listFilterBlock) return true;
+      if (!listFilterPhase && listFilterBlock.length === 0) return true;
       let cur = nodes.find((n) => n.id === taskId);
       let inPhase = !listFilterPhase;
-      let inBlock = !listFilterBlock;
+      let inBlock = listFilterBlock.length === 0;
       while (cur) {
         if (listFilterPhase && cur.id === listFilterPhase) inPhase = true;
-        if (listFilterBlock && cur.id === listFilterBlock) inBlock = true;
+        if (listFilterBlock.length > 0 && listFilterBlock.includes(cur.id)) inBlock = true;
         if (!cur.parentNode) break;
         cur = nodes.find((n) => n.id === cur.parentNode);
       }
@@ -1898,13 +1910,31 @@ export default function App() {
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPhase} onChange={(e) => { setFilterPhase(e.target.value); setFilterBlock(''); }}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterPhase} onChange={(e) => { setFilterPhase(e.target.value); setFilterBlock([]); }}>
                 <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={filterBlock} onChange={(e) => setFilterBlock(e.target.value)}>
-                <option value="">All Blocks</option>
+              <select
+                multiple
+                onMouseDown={focusAndStop}
+                onKeyDown={stopKey}
+                onClick={(e) => e.stopPropagation()}
+                value={filterBlock}
+                onChange={(e) => setFilterBlock(Array.from(e.target.selectedOptions, (o) => o.value))}
+                style={{ minWidth: 120, height: 60 }}
+              >
                 {(filterPhase ? blocksInPhase(filterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
+              </select>
+              <select
+                multiple
+                onMouseDown={focusAndStop}
+                onKeyDown={stopKey}
+                onClick={(e) => e.stopPropagation()}
+                value={filterSubtitle}
+                onChange={(e) => setFilterSubtitle(Array.from(e.target.selectedOptions, (o) => o.value))}
+                style={{ minWidth: 100, height: 60 }}
+              >
+                {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
             {swimMode === 'weekly' && (
@@ -2292,13 +2322,31 @@ export default function App() {
                 <option value="">All People</option>
                 {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPhase} onChange={(e) => { setListFilterPhase(e.target.value); setListFilterBlock(''); }}>
+              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterPhase} onChange={(e) => { setListFilterPhase(e.target.value); setListFilterBlock([]); }}>
                 <option value="">All Work Packages</option>
                 {phases.map((p) => <option key={p.id} value={p.id}>{p.data.label}</option>)}
               </select>
-              <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={listFilterBlock} onChange={(e) => setListFilterBlock(e.target.value)}>
-                <option value="">All Blocks</option>
+              <select
+                multiple
+                onMouseDown={focusAndStop}
+                onKeyDown={stopKey}
+                onClick={(e) => e.stopPropagation()}
+                value={listFilterBlock}
+                onChange={(e) => setListFilterBlock(Array.from(e.target.selectedOptions, (o) => o.value))}
+                style={{ minWidth: 120, height: 60 }}
+              >
                 {(listFilterPhase ? blocksInPhase(listFilterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
+              </select>
+              <select
+                multiple
+                onMouseDown={focusAndStop}
+                onKeyDown={stopKey}
+                onClick={(e) => e.stopPropagation()}
+                value={listFilterSubtitle}
+                onChange={(e) => setListFilterSubtitle(Array.from(e.target.selectedOptions, (o) => o.value))}
+                style={{ minWidth: 100, height: 60 }}
+              >
+                {Array.from(new Set(nodes.filter((n) => n.id.startsWith('task-') && n.data.subtitle).map((n) => n.data.subtitle!))).map((s) => <option key={s} value={s}>{s}</option>)}
               </select>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
                 <input type="checkbox" checked={hideComplete} onChange={(e) => setHideComplete(e.target.checked)} />
@@ -2540,7 +2588,7 @@ export default function App() {
               return (
                 <p style={{ marginTop: 12 }}>
                   Filtered Hours: {filteredHours.toFixed(1)}h &nbsp;|&nbsp; Filtered Cost: ${filteredCost.toFixed(0)}
-                  {(listFilterPhase || listFilterBlock || listFilterPerson) ? ' (filtered)' : ''}
+                  {(listFilterPhase || listFilterBlock.length > 0 || listFilterPerson || listFilterSubtitle.length > 0) ? ' (filtered)' : ''}
                 </p>
               );
             })()}
