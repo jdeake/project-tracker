@@ -82,6 +82,7 @@ type TaskData = {
   instances?: number; // number of identical instances (default 1)
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
   subtitle?: string; // specific label for this instance (e.g. ECN number)
+  priorityBoost?: number; // positive = higher priority (scheduled sooner)
 };
 type DaySlice = {
   date: string;
@@ -930,6 +931,10 @@ export default function App() {
         }
         priorityLevel[id] = maxPred + 1;
       }
+      // Apply manual priority boost (positive boost = higher priority)
+      const node = taskNodes.find((n) => n.id === id);
+      const boost = node?.data.priorityBoost || 0;
+      priorityLevel[id] = Math.max(1, priorityLevel[id] - boost);
       visiting.delete(id);
       return priorityLevel[id];
     };
@@ -1094,6 +1099,10 @@ export default function App() {
         }
         priorityLevel[id] = maxPred + 1;
       }
+      // Apply manual priority boost (positive boost = higher priority)
+      const node = taskNodes.find((n) => n.id === id);
+      const boost = node?.data.priorityBoost || 0;
+      priorityLevel[id] = Math.max(1, priorityLevel[id] - boost);
       visiting.delete(id);
       return priorityLevel[id];
     };
@@ -1144,19 +1153,13 @@ export default function App() {
         return earliest;
       };
       ready.sort((a, b) => {
-        const aEarliest = earliestPossible(a.id);
-        const bEarliest = earliestPossible(b.id);
         const aPri = priorityLevel[a.id] ?? 999;
         const bPri = priorityLevel[b.id] ?? 999;
-        // Prefer higher priority if it can start on the same day or earlier than the other
-        if (aPri !== bPri) {
-          const higherEarliest = aPri < bPri ? aEarliest : bEarliest;
-          const lowerEarliest = aPri < bPri ? bEarliest : aEarliest;
-          if (higherEarliest <= lowerEarliest) {
-            return aPri - bPri;
-          }
-        }
-        // Otherwise earliest start wins (maximize work)
+        // Priority first: high-priority ready work gets capacity before lower-priority work
+        if (aPri !== bPri) return aPri - bPri;
+        // Then earliest possible start (maximize parallel work within same priority)
+        const aEarliest = earliestPossible(a.id);
+        const bEarliest = earliestPossible(b.id);
         if (aEarliest !== bEarliest) return aEarliest.localeCompare(bEarliest);
         return mustFinishBefore[a.id].size - mustFinishBefore[b.id].size;
       });
@@ -2088,7 +2091,7 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10 }}>
+                          <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10, flex: 1 }}>
                             {largeBars ? (
                               <>
                                 <div>{t.label}</div>
@@ -2100,6 +2103,30 @@ export default function App() {
                               <>{t.label} ({t.hours}h) {t.pct}%</>
                             )}
                           </span>
+                          {!showBlocks && si === 0 && (
+                            <span style={{ position: 'relative', zIndex: 2, display: 'flex', gap: 2, marginLeft: 4 }} onClick={(e) => e.stopPropagation()}>
+                              <button
+                                title="Increase priority (do sooner)"
+                                onClick={() => {
+                                  const node = nodes.find((n) => n.id === t.id);
+                                  if (!node) return;
+                                  const cur = node.data.priorityBoost || 0;
+                                  setNodes((nds) => nds.map((n) => n.id === t.id ? { ...n, data: { ...n.data, priorityBoost: cur + 1 } } : n));
+                                }}
+                                style={{ fontSize: 9, padding: '0 3px', background: 'rgba(255,255,255,0.3)', border: 'none', borderRadius: 2, cursor: 'pointer', color: 'white' }}
+                              >▲</button>
+                              <button
+                                title="Decrease priority (do later)"
+                                onClick={() => {
+                                  const node = nodes.find((n) => n.id === t.id);
+                                  if (!node) return;
+                                  const cur = node.data.priorityBoost || 0;
+                                  setNodes((nds) => nds.map((n) => n.id === t.id ? { ...n, data: { ...n.data, priorityBoost: Math.max(0, cur - 1) } } : n));
+                                }}
+                                style={{ fontSize: 9, padding: '0 3px', background: 'rgba(255,255,255,0.3)', border: 'none', borderRadius: 2, cursor: 'pointer', color: 'white' }}
+                              >▼</button>
+                            </span>
+                          )}
                         </div>
                         );
                       });
