@@ -311,6 +311,7 @@ export default function App() {
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
   const [listFilterBlock, setListFilterBlock] = useState<string>('');
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
+  const [hideComplete, setHideComplete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -1442,10 +1443,14 @@ export default function App() {
           }
           if (!inPhase || !inBlock) return false;
         }
+        if (hideComplete) {
+          const node = nodes.find((n) => n.id === t.id);
+          if ((node?.data.percentComplete ?? 0) >= 100) return false;
+        }
         return true;
       })
       .sort((a, b) => a.start.localeCompare(b.start));
-  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, nodes]);
+  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, hideComplete, nodes]);
 
   const blA = baselines.find((b) => b.id === baselineA);
   const blB = baselines.find((b) => b.id === baselineB);
@@ -2268,6 +2273,51 @@ export default function App() {
                 <option value="">All Blocks</option>
                 {(listFilterPhase ? blocksInPhase(listFilterPhase) : blocks).map((b) => <option key={b.id} value={b.id}>{b.data.label}</option>)}
               </select>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+                <input type="checkbox" checked={hideComplete} onChange={(e) => setHideComplete(e.target.checked)} />
+                Hide 100% complete
+              </label>
+              <button
+                onClick={() => {
+                  const rows = [['Task', 'Work Package', 'Block', 'Person', 'Hours', '%', 'Alloc %', 'Notes', 'Start', 'Finish', 'Cost']];
+                  filteredListTasks.forEach((t) => {
+                    const person = people.find((p) => p.id === t.personId);
+                    const rate = getRate(t.personId);
+                    const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
+                    const node = nodes.find((n) => n.id === t.id);
+                    let blockName = '';
+                    let cur = node;
+                    while (cur && cur.parentNode) {
+                      const parent = nodes.find((n) => n.id === cur.parentNode);
+                      if (parent && parent.id.startsWith('block-')) { blockName = parent.data.label || ''; break; }
+                      cur = parent;
+                    }
+                    rows.push([
+                      t.label || '',
+                      t.workPackage || '',
+                      blockName,
+                      person?.name || '',
+                      String(t.hours),
+                      String(node?.data.percentComplete ?? 0),
+                      node?.data.allocation != null ? String(Math.round(node.data.allocation * 100)) : '',
+                      (node?.data.notes || '').replace(/"/g, '""'),
+                      t.start,
+                      t.finish,
+                      cost.toFixed(0),
+                    ]);
+                  });
+                  const csv = rows.map((r) => r.map((c) => '"' + c + '"').join(',')).join('\n');
+                  const blob = new Blob([csv], { type: 'text/csv' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = 'tasks.csv';
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                Export CSV
+              </button>
               {listMode === 'compare' && (
                 <>
                   <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={baselineA} onChange={(e) => setBaselineA(e.target.value)}>
