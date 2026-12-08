@@ -1419,14 +1419,25 @@ export default function App() {
         // Also show if any day slice falls on today
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
-      if (swimMode === 'weekly') return workDays.some((d) => t.start <= d && d <= t.finish);
+      if (swimMode === 'weekly') {
+        const base = addWorkingDays(today, dayOffset);
+        const work: string[] = [];
+        let d = new Date(base + 'T00:00:00');
+        while (work.length < 6) {
+          const ds = d.toISOString().slice(0, 10);
+          if (!isNonWorkingDay(ds)) work.push(ds);
+          d.setDate(d.getDate() + 1);
+        }
+        if (work.some((d) => t.start <= d && d <= t.finish)) return true;
+        return !!(t.daySlices && t.daySlices.some((sl) => work.includes(sl.date)));
+      }
       if (swimMode === 'month') {
         const monthEnd = addDays(today, 30);
         return t.start <= monthEnd && t.finish >= today;
       }
       return true;
     });
-  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, swimMode, nodes]);
+  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, swimMode, dayOffset, nodes]);
 
   const tasksByPerson = useMemo(() => {
     const map: Record<string, ScheduledTask[]> = {};
