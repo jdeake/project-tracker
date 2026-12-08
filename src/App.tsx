@@ -415,19 +415,32 @@ export default function App() {
         e.preventDefault();
         const idMap: Record<string, string> = {};
         const offset = 40;
+        const root = clipboard.nodes[0];
+        const rootKind = root.id.startsWith('phase-') ? 'phase' : root.id.startsWith('block-') ? 'block' : 'task';
+        // Determine new parent: selected node if compatible, else keep original
+        let newParent: string | undefined;
+        if (selectedId) {
+          const sel = nodes.find((n) => n.id === selectedId);
+          if (sel) {
+            if (rootKind === 'task' && sel.id.startsWith('block-')) newParent = sel.id;
+            if (rootKind === 'block' && sel.id.startsWith('phase-')) newParent = sel.id;
+          }
+        }
         const newNodes: Node<TaskData>[] = clipboard.nodes.map((n) => {
           const prefix = n.id.startsWith('phase-') ? 'phase' : n.id.startsWith('block-') ? 'block' : 'task';
           const newId = getNextId(prefix, [...nodes, ...Object.values(idMap).map((id) => ({ id } as Node))]);
           idMap[n.id] = newId;
+          const isRoot = n.id === root.id;
           return {
             ...n,
             id: newId,
             position: { x: n.position.x + offset, y: n.position.y + offset },
             selected: true,
             data: { ...n.data },
+            parentNode: isRoot && newParent ? newParent : n.parentNode,
           };
         });
-        // Fix parentNode references
+        // Fix parentNode references for non-root nodes
         newNodes.forEach((n) => {
           if (n.parentNode && idMap[n.parentNode]) n.parentNode = idMap[n.parentNode];
         });
