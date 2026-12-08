@@ -299,6 +299,7 @@ export default function App() {
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month'>('package');
+  const [dayOffset, setDayOffset] = useState(0);
   const [showBlocks, setShowBlocks] = useState(false);
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
@@ -1488,11 +1489,12 @@ export default function App() {
     const today = todayStr();
     // Daily: yesterday + today + tomorrow (working days only)
     if (swimMode === 'daily') {
-      const yesterday = prevWorkingDay(today);
-      const tomorrow = addWorkingDays(today, 1);
+      const center = addWorkingDays(today, dayOffset);
+      const yesterday = prevWorkingDay(center);
+      const tomorrow = addWorkingDays(center, 1);
       const start = yesterday;
       const end = tomorrow;
-      const allDays = [yesterday, today, tomorrow];
+      const allDays = [yesterday, center, tomorrow];
       const total = Math.max(daysBetween(start, end), 1);
       return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
     }
@@ -1506,8 +1508,15 @@ export default function App() {
     }
     // Weekly: next 5 working days + 1 extra day
     if (swimMode === 'weekly') {
-      const work = nextWorkDays(6); // 5 + 1 extra
-      const start = work[0] || today;
+      const base = addWorkingDays(today, dayOffset);
+      const work: string[] = [];
+      let d = new Date(base + 'T00:00:00');
+      while (work.length < 6) {
+        const ds = d.toISOString().slice(0, 10);
+        if (!isNonWorkingDay(ds)) work.push(ds);
+        d.setDate(d.getDate() + 1);
+      }
+      const start = work[0] || base;
       const end = work[work.length - 1] || addWorkingDays(start, 5);
       const allDays = getDaysInRange(start, end);
       const total = Math.max(daysBetween(start, end), 1);
@@ -1528,7 +1537,7 @@ export default function App() {
     const step = total <= 14 ? 1 : total <= 40 ? 2 : total <= 90 ? 5 : 10;
     const labels = allDays.filter((_, i) => i % step === 0 || i === allDays.length - 1);
     return { minDate: min, maxDate: max, totalDays: total, dayLabels: labels };
-  }, [filteredScheduled, swimMode]);
+  }, [filteredScheduled, swimMode, dayOffset]);
 
   const criticalPathIds = useMemo(() => {
     if (!showCriticalPath) return new Set<string>();
@@ -1890,6 +1899,13 @@ export default function App() {
               <button onClick={() => setSwimMode('package')} style={{ fontWeight: swimMode === 'package' ? 'bold' : 'normal' }}>Whole Package</button>
               <button onClick={() => setSwimMode('daily')} style={{ fontWeight: swimMode === 'daily' ? 'bold' : 'normal' }}>Daily (Yest/Today/Tom)</button>
               <button onClick={() => setSwimMode('weekly')} style={{ fontWeight: swimMode === 'weekly' ? 'bold' : 'normal' }}>Weekly (Next 5 Work Days)</button>
+              {(swimMode === 'daily' || swimMode === 'weekly') && (
+                <>
+                  <button onClick={() => setDayOffset((o) => o - 1)} title="Shift back one day">◀</button>
+                  <button onClick={() => setDayOffset(0)} title="Reset to today" style={{ fontSize: 11 }}>Today</button>
+                  <button onClick={() => setDayOffset((o) => o + 1)} title="Shift forward one day">▶</button>
+                </>
+              )}
               <button onClick={() => setSwimMode('month')} style={{ fontWeight: swimMode === 'month' ? 'bold' : 'normal' }}>30 Days</button>
               <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
                 {staggerTasks ? 'Staggered' : 'Single Line'}
