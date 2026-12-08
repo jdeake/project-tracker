@@ -1394,7 +1394,6 @@ export default function App() {
 
   const filteredScheduled = useMemo(() => {
     const today = todayStr();
-    const workDays = nextWorkDays(5);
     return scheduledTasks.filter((t) => {
       if (filterPerson && t.personId !== filterPerson) return false;
       if (filterPhase || filterBlock.length > 0) {
