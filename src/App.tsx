@@ -589,6 +589,8 @@ export default function App() {
       return !!sourceNode.parentNode && sourceNode.parentNode === targetNode.parentNode;
     }
     if (sk === 'block') {
+      // Priority links can cross work packages; predecessor links stay within package
+      if (linkMode === 'priority') return true;
       return !!sourceNode.parentNode && sourceNode.parentNode === targetNode.parentNode;
     }
     if (sk === 'phase') {
