@@ -298,7 +298,7 @@ export default function App() {
   const [groups, setGroups] = useState<Group[]>(saved?.groups || []);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
-  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month'>('package');
+  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month' | 'blocks' | 'subtitles'>('package');
   const [dayOffset, setDayOffset] = useState(0);
   const [showBlocks, setShowBlocks] = useState(false);
   const [staggerTasks, setStaggerTasks] = useState(false);
@@ -310,6 +310,7 @@ export default function App() {
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string[]>([]);
   const [filterSubtitle, setFilterSubtitle] = useState<string[]>([]);
+  const [filterTask, setFilterTask] = useState<string[]>([]);
   const [listFilterPerson, setListFilterPerson] = useState<string>('');
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
   const [listFilterBlock, setListFilterBlock] = useState<string[]>([]);
@@ -1428,6 +1429,7 @@ export default function App() {
         const sub = node?.data.subtitle || '';
         if (!filterSubtitle.includes(sub)) return false;
       }
+      if (filterTask.length > 0 && !filterTask.includes(t.id)) return false;
       if (swimMode === 'daily') {
         if (t.start <= today && today <= t.finish) return true;
         // Also show if any day slice falls on today
@@ -1451,7 +1453,7 @@ export default function App() {
       }
       return true;
     });
-  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, swimMode, dayOffset, nodes]);
+  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, filterTask, swimMode, dayOffset, nodes]);
 
   const tasksByPerson = useMemo(() => {
     const map: Record<string, ScheduledTask[]> = {};
@@ -1932,6 +1934,8 @@ export default function App() {
                 </>
               )}
               <button onClick={() => setSwimMode('month')} style={{ fontWeight: swimMode === 'month' ? 'bold' : 'normal' }}>30 Days</button>
+              <button onClick={() => setSwimMode('blocks')} style={{ fontWeight: swimMode === 'blocks' ? 'bold' : 'normal' }}>By Block</button>
+              <button onClick={() => setSwimMode('subtitles')} style={{ fontWeight: swimMode === 'subtitles' ? 'bold' : 'normal' }}>By Subtitle</button>
               <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
                 {staggerTasks ? 'Staggered' : 'Single Line'}
               </button>
@@ -1987,6 +1991,33 @@ export default function App() {
                   }).map((n) => n.data.subtitle!))).map((s) => (
                     <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
                       <input type="checkbox" checked={filterSubtitle.includes(s)} onChange={(e) => setFilterSubtitle(e.target.checked ? [...filterSubtitle, s] : filterSubtitle.filter((x) => x !== s))} /> {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
+                  Tasks {filterTask.length > 0 ? `(${filterTask.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setFilterTask([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {nodes.filter((n) => {
+                    if (!n.id.startsWith('task-')) return false;
+                    if (filterBlock.length > 0) {
+                      let cur = n;
+                      let inBlock = false;
+                      while (cur) {
+                        if (filterBlock.includes(cur.id)) { inBlock = true; break; }
+                        if (!cur.parentNode) break;
+                        cur = nodes.find((x) => x.id === cur.parentNode);
+                      }
+                      if (!inBlock) return false;
+                    }
+                    if (filterSubtitle.length > 0 && !filterSubtitle.includes(n.data.subtitle || '')) return false;
+                    return true;
+                  }).map((n) => (
+                    <label key={n.id} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={filterTask.includes(n.id)} onChange={(e) => setFilterTask(e.target.checked ? [...filterTask, n.id] : filterTask.filter((x) => x !== n.id))} /> {n.data.label}
                     </label>
                   ))}
                 </div>
@@ -2048,10 +2079,57 @@ export default function App() {
                 </marker>
               </defs>
             </svg>
-            {[...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => {
-              const rawTasks = p.id === '__unassigned__'
-                ? filteredScheduled.filter((t) => !t.personId)
-                : (tasksByPerson[p.id] || []);
+            {(swimMode === 'blocks' || swimMode === 'subtitles'
+              ? (() => {
+                  const groups = new Map<string, { id: string; name: string; tasks: ScheduledTask[] }>();
+                  for (const t of filteredScheduled) {
+                    const node = nodes.find((n) => n.id === t.id);
+                    let key = '';
+                    let name = '';
+                    if (swimMode === 'blocks') {
+                      const blockId = node?.parentNode || '';
+                      const block = nodes.find((n) => n.id === blockId);
+                      key = blockId || 'no-block';
+                      name = block?.data.label || 'No Block';
+                    } else {
+                      key = node?.data.subtitle || 'no-subtitle';
+                      name = key === 'no-subtitle' ? '(no subtitle)' : key;
+                    }
+                    if (!groups.has(key)) groups.set(key, { id: key, name, tasks: [] });
+                    groups.get(key)!.tasks.push(t);
+                  }
+                  return Array.from(groups.values()).map((g) => {
+                    const start = g.tasks.reduce((m, t) => (t.start < m ? t.start : m), g.tasks[0].start);
+                    const finish = g.tasks.reduce((m, t) => (t.finish > m ? t.finish : m), g.tasks[0].finish);
+                    const hours = g.tasks.reduce((s, t) => s + t.hours, 0);
+                    const pct = Math.round(g.tasks.reduce((s, t) => s + t.pct, 0) / g.tasks.length);
+                    return {
+                      id: g.id,
+                      name: g.name,
+                      departmentId: '',
+                      tasks: [{
+                        id: g.id,
+                        label: g.name,
+                        personId: undefined,
+                        start,
+                        finish,
+                        hours,
+                        pct,
+                        workPackage: g.tasks[0].workPackage,
+                        daySlices: [{ date: start, hours, offsetHours: 0, dayCapacity: 8 }],
+                      } as ScheduledTask],
+                    };
+                  });
+                })()
+              : [...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person].map((p) => ({
+                  id: p.id,
+                  name: p.name,
+                  departmentId: p.departmentId,
+                  tasks: p.id === '__unassigned__' ? filteredScheduled.filter((t) => !t.personId) : (tasksByPerson[p.id] || []),
+                }))
+            ).map((row) => {
+              const p = row;
+              const rawTasks = row.tasks;
               if (p.id === '__unassigned__' && rawTasks.length === 0) return null;
               // Blocks view: one bar per block spanning its tasks
               const tasks = showBlocks
@@ -2105,9 +2183,11 @@ export default function App() {
                 <div key={p.id} style={{ display: 'flex', marginBottom: 8, alignItems: 'flex-start' }}>
                   <div style={{ width: 160, flexShrink: 0, fontSize: 13, paddingRight: 8, paddingTop: 6 }}>
                     <strong>{p.name}</strong>
-                    <div style={{ fontSize: 11, color: '#666' }}>
-                      {p.departmentId ? `Dept ${departments.find((d) => d.id === p.departmentId)?.number}` : ''}
-                    </div>
+                    {swimMode !== 'blocks' && swimMode !== 'subtitles' && (
+                      <div style={{ fontSize: 11, color: '#666' }}>
+                        {p.departmentId ? `Dept ${departments.find((d) => d.id === p.departmentId)?.number}` : ''}
+                      </div>
+                    )}
                   </div>
                   <div style={{ flex: 1, position: 'relative', height: rowHeight, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 4, marginRight: 32 }}>
                     {dayLabels.map((d) => {
