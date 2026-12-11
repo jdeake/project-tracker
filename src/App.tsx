@@ -80,6 +80,7 @@ type TaskData = {
   notes?: string;
   allocation?: number; // 0-1, overrides person's default for this task
   instances?: number; // number of identical instances (default 1)
+  durationMultiplier?: number; // multiplies hours for this task only (default 1)
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
   subtitle?: string; // specific label for this instance (e.g. ECN number)
   priorityBoost?: number; // positive = higher priority (scheduled sooner)
@@ -757,7 +758,7 @@ export default function App() {
           ? taskNode.data.allocation
           : (person.defaultAllocation ?? 1);
         const instances = taskNode?.data.instances ?? 1;
-        return sum + rate * hours * alloc * instances;
+        return sum + rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
       }, 0);
   }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -903,7 +904,7 @@ export default function App() {
       taskNodes.forEach((t) => {
         const pid = t.data.personId;
         if (pid) {
-          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
+          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
           personHours[pid] = (personHours[pid] || 0) + hrs;
         }
       });
@@ -982,7 +983,7 @@ export default function App() {
 
       const chosen = sorted[0].personId;
       newAssignments[t.id] = chosen;
-      const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (1 - (t.data.percentComplete || 0) / 100);
+      const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
       personHours[chosen] = (personHours[chosen] || 0) + hrs;
     }
 
@@ -1027,6 +1028,12 @@ export default function App() {
     );
   };
 
+  const setDurationMultiplier = (nodeId: string, mult: number) => {
+    const safe = Math.max(0.1, mult || 1);
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, durationMultiplier: safe } } : n))
+    );
+  };
   const setInstances = (nodeId: string, count: number) => {
     const safe = Math.max(1, Math.floor(count) || 1);
     pushHistory();
@@ -1202,9 +1209,10 @@ export default function App() {
 
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
+        const durMult = node.data.durationMultiplier ?? 1;
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances;
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -1281,7 +1289,7 @@ export default function App() {
         const today = todayStr();
         if (pct < 100 && start < today) {
           const remainingFraction = (100 - pct) / 100;
-          let remainingHours = (baseHours * instances) * remainingFraction;
+          let remainingHours = (baseHours * instances * (node.data.durationMultiplier ?? 1)) * remainingFraction;
           // Rebuild slices from today forward using remaining hours only
           const newSlices: DaySlice[] = [];
           let cursor2 = today;
@@ -1360,7 +1368,7 @@ export default function App() {
           personId,
           start,
           finish,
-          hours: baseHours * instances,
+          hours: baseHours * instances * (node.data.durationMultiplier ?? 1),
           pct: node.data.percentComplete ?? 0,
           daySlices,
         });
@@ -1385,7 +1393,7 @@ export default function App() {
           personId,
           start: todayStr(),
           finish: todayStr(),
-          hours: getLiveHours(node) * (node.data.instances ?? 1),
+          hours: getLiveHours(node) * (node.data.instances ?? 1) * (node.data.durationMultiplier ?? 1),
           pct: node.data.percentComplete ?? 0,
         });
       }
@@ -1813,7 +1821,7 @@ export default function App() {
                     <p style={{ fontSize: 13, margin: '4px 0 12px' }}>
                       Base Hours: {getLiveHours(selectedNode)} (set in Templates)<br />
                       Instances: {selectedNode.data.instances ?? 1}<br />
-                      Total Hours: {(getLiveHours(selectedNode) * (selectedNode.data.instances ?? 1)).toFixed(2)}
+                      Total Hours: {(getLiveHours(selectedNode) * (selectedNode.data.instances ?? 1) * (selectedNode.data.durationMultiplier ?? 1)).toFixed(2)}
                     </p>
                     <label>Notes</label>
                     <textarea
@@ -1847,6 +1855,17 @@ export default function App() {
                       step="1"
                       value={selectedNode.data.instances ?? 1}
                       onChange={(e) => setInstances(selectedId, Number(e.target.value))}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                    <label>Duration Multiplier (this task only)</label>
+                    <input
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      value={selectedNode.data.durationMultiplier ?? 1}
+                      onChange={(e) => setDurationMultiplier(selectedId, Number(e.target.value))}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
@@ -2368,7 +2387,7 @@ export default function App() {
                   {' · '}
                   Block: {(() => { const n = nodes.find((n) => n.id === selectedId); if (!n) return '—'; const b = nodes.find((x) => x.id === n.parentNode); return b?.data.label || '—'; })()}
                   {' · '}
-                  Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1)) : '—'; })()}
+                  Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1) * (n.data.durationMultiplier ?? 1)) : '—'; })()}
                 </p>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
                   <div>
