@@ -2258,14 +2258,25 @@ export default function App() {
                         ? t.daySlices
                         : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
                       const dayWidthPct = 100 / Math.max(totalDays, 1);
-                      // Compute overall span for the label overlay
-                      const first = slices[0];
-                      const last = slices[slices.length - 1];
-                      const spanStartIdx = daysBetween(minDate, first.date);
-                      const spanEndIdx = daysBetween(minDate, last.date);
-                      const spanLeft = spanStartIdx * dayWidthPct + (first.dayCapacity > 0 ? first.offsetHours / first.dayCapacity : 0) * dayWidthPct;
-                      const spanRight = spanEndIdx * dayWidthPct + (last.dayCapacity > 0 ? (last.offsetHours + last.hours) / last.dayCapacity : 1) * dayWidthPct;
-                      const spanWidth = Math.max(spanRight - spanLeft, 0.4);
+                      // Group consecutive working-day slices (gap > 1 calendar day = weekend/holiday)
+                      const groups: typeof slices[] = [];
+                      let cur: typeof slices = [];
+                      for (let si = 0; si < slices.length; si++) {
+                        if (si > 0 && daysBetween(slices[si - 1].date, slices[si].date) > 1) {
+                          if (cur.length) groups.push(cur);
+                          cur = [];
+                        }
+                        cur.push(slices[si]);
+                      }
+                      if (cur.length) groups.push(cur);
+                      // Compute total working width for percent shading
+                      let totalWorkWidth = 0;
+                      for (const sl of slices) {
+                        const fw = sl.dayCapacity > 0 ? sl.hours / sl.dayCapacity : 1;
+                        totalWorkWidth += Math.max(fw * dayWidthPct, 0);
+                      }
+                      const shadeWidth = totalWorkWidth * (t.pct / 100);
+                      let shadeRemaining = shadeWidth;
                       return (
                         <div key={t.id} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'none' }}>
                           {slices.map((sl, si) => {
@@ -2274,6 +2285,8 @@ export default function App() {
                             const fracWidth = sl.dayCapacity > 0 ? sl.hours / sl.dayCapacity : 1;
                             const leftPct = dayIndex * dayWidthPct + fracStart * dayWidthPct;
                             const widthPct = Math.max(fracWidth * dayWidthPct, 0.4);
+                            const thisShade = Math.min(shadeRemaining, widthPct);
+                            shadeRemaining -= thisShade;
                             return (
                               <div
                                 key={t.id + '-' + si}
@@ -2292,51 +2305,65 @@ export default function App() {
                                   pointerEvents: 'auto',
                                 }}
                               >
-                                <div
-                                  style={{
-                                    position: 'absolute',
-                                    left: 0,
-                                    top: 0,
-                                    bottom: 0,
-                                    width: `${t.pct}%`,
-                                    background: 'rgba(0,0,0,0.35)',
-                                    borderRadius: '4px 0 0 4px',
-                                  }}
-                                />
+                                {thisShade > 0 && (
+                                  <div
+                                    style={{
+                                      position: 'absolute',
+                                      left: 0,
+                                      top: 0,
+                                      bottom: 0,
+                                      width: `${(thisShade / widthPct) * 100}%`,
+                                      background: 'rgba(0,0,0,0.35)',
+                                      borderRadius: '4px 0 0 4px',
+                                    }}
+                                  />
+                                )}
                               </div>
                             );
                           })}
-                          <div
-                            style={{
-                              position: 'absolute',
-                              left: `${spanLeft}%`,
-                              width: `${spanWidth}%`,
-                              top: 4 + lane * (largeBars ? 48 : 26),
-                              height: largeBars ? 44 : 22,
-                              display: 'flex',
-                              alignItems: 'center',
-                              paddingLeft: 4,
-                              color: 'white',
-                              fontSize: largeBars ? 11 : 10,
-                              overflow: 'hidden',
-                              whiteSpace: 'nowrap',
-                              pointerEvents: 'none',
-                              zIndex: 2,
-                            }}
-                          >
-                            <span style={{ lineHeight: largeBars ? '1.2' : 'normal' }}>
-                              {largeBars ? (
-                                <>
-                                  <div>{t.label}</div>
-                                  <div style={{ fontSize: 9, opacity: 0.9 }}>
-                                    {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
-                                  </div>
-                                </>
-                              ) : (
-                                <>{t.label} ({t.hours}h) {t.pct}%</>
-                              )}
-                            </span>
-                          </div>
+                          {groups.map((grp, gi) => {
+                            const gFirst = grp[0];
+                            const gLast = grp[grp.length - 1];
+                            const gStartIdx = daysBetween(minDate, gFirst.date);
+                            const gEndIdx = daysBetween(minDate, gLast.date);
+                            const gLeft = gStartIdx * dayWidthPct + (gFirst.dayCapacity > 0 ? gFirst.offsetHours / gFirst.dayCapacity : 0) * dayWidthPct;
+                            const gRight = gEndIdx * dayWidthPct + (gLast.dayCapacity > 0 ? (gLast.offsetHours + gLast.hours) / gLast.dayCapacity : 1) * dayWidthPct;
+                            const gWidth = Math.max(gRight - gLeft, 0.4);
+                            return (
+                              <div
+                                key={t.id + '-lbl-' + gi}
+                                style={{
+                                  position: 'absolute',
+                                  left: `${gLeft}%`,
+                                  width: `${gWidth}%`,
+                                  top: 4 + lane * (largeBars ? 48 : 26),
+                                  height: largeBars ? 44 : 22,
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  paddingLeft: 4,
+                                  color: 'white',
+                                  fontSize: largeBars ? 11 : 10,
+                                  overflow: 'hidden',
+                                  whiteSpace: 'nowrap',
+                                  pointerEvents: 'none',
+                                  zIndex: 2,
+                                }}
+                              >
+                                <span style={{ lineHeight: largeBars ? '1.2' : 'normal' }}>
+                                  {largeBars ? (
+                                    <>
+                                      <div>{t.label}</div>
+                                      <div style={{ fontSize: 9, opacity: 0.9 }}>
+                                        {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
+                                      </div>
+                                    </>
+                                  ) : (
+                                    <>{t.label} ({t.hours}h) {t.pct}%</>
+                                  )}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       );
                     })}
