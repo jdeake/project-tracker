@@ -2143,7 +2143,13 @@ export default function App() {
                     }
                     return Array.from(byBlock.entries()).map(([blockId, ts]) => {
                       const block = nodes.find((n) => n.id === blockId);
-                      const start = ts.reduce((m, t) => (t.start < m ? t.start : m), ts[0].start);
+                      // Start at first open (not 100% complete) task; end at last task
+                      const openTasks = ts.filter((t) => {
+                        const n = nodes.find((x) => x.id === t.id);
+                        return (n?.data.percentComplete ?? 0) < 100;
+                      });
+                      const startSrc = openTasks.length > 0 ? openTasks : ts;
+                      const start = startSrc.reduce((m, t) => (t.start < m ? t.start : m), startSrc[0].start);
                       const finish = ts.reduce((m, t) => (t.finish > m ? t.finish : m), ts[0].finish);
                       const hours = ts.reduce((s, t) => s + t.hours, 0);
                       const pct = Math.round(ts.reduce((s, t) => s + t.pct, 0) / ts.length);
@@ -2324,7 +2330,7 @@ export default function App() {
                   const laneStep = largeBars ? 48 : 26;
                   pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * laneStep + barH / 2 };
                 }
-                yOffset += rowHeight + 10; // +2 for 1px border top+bottom, +8 marginBottom
+                yOffset += rowHeight + 16; // border + margin + label padding/line-height buffer
               }
               const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
               for (const e of edges) {
