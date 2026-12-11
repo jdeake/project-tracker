@@ -2257,51 +2257,74 @@ export default function App() {
                       const slices = t.daySlices && t.daySlices.length > 0
                         ? t.daySlices
                         : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
-                      return slices.map((sl, si) => {
-                        const dayIndex = daysBetween(minDate, sl.date);
-                        const dayWidthPct = 100 / Math.max(totalDays, 1);
-                        const fracStart = sl.dayCapacity > 0 ? sl.offsetHours / sl.dayCapacity : 0;
-                        const fracWidth = sl.dayCapacity > 0 ? sl.hours / sl.dayCapacity : 1;
-                        const leftPct = dayIndex * dayWidthPct + fracStart * dayWidthPct;
-                        const widthPct = Math.max(fracWidth * dayWidthPct, 0.4);
-                        return (
-                        <div
-                          key={t.id + '-' + si}
-                          title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
-                          onClick={() => setSelectedId(t.id)}
-                          style={{
-                            position: 'absolute',
-                            left: `${leftPct}%`,
-                            width: `${widthPct}%`,
-                            top: 4 + lane * (largeBars ? 48 : 26),
-                            height: largeBars ? 44 : 22,
-                            background: selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length]),
-                            outline: showCriticalPath && criticalPathIds.has(t.id) ? '2px solid #7f1d1d' : (selectedId === t.id ? '2px solid #1e40af' : 'none'),
-                            borderRadius: 3,
-                            color: 'white',
-                            fontSize: 10,
-                            display: 'flex',
-                            alignItems: 'center',
-                            paddingLeft: 4,
-                            overflow: 'hidden',
-                            whiteSpace: 'nowrap',
-                            cursor: 'pointer',
-
-                          }}
-                        >
+                      const dayWidthPct = 100 / Math.max(totalDays, 1);
+                      // Compute overall span for the label overlay
+                      const first = slices[0];
+                      const last = slices[slices.length - 1];
+                      const spanStartIdx = daysBetween(minDate, first.date);
+                      const spanEndIdx = daysBetween(minDate, last.date);
+                      const spanLeft = spanStartIdx * dayWidthPct + (first.dayCapacity > 0 ? first.offsetHours / first.dayCapacity : 0) * dayWidthPct;
+                      const spanRight = spanEndIdx * dayWidthPct + (last.dayCapacity > 0 ? (last.offsetHours + last.hours) / last.dayCapacity : 1) * dayWidthPct;
+                      const spanWidth = Math.max(spanRight - spanLeft, 0.4);
+                      return (
+                        <div key={t.id} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0, pointerEvents: 'none' }}>
+                          {slices.map((sl, si) => {
+                            const dayIndex = daysBetween(minDate, sl.date);
+                            const fracStart = sl.dayCapacity > 0 ? sl.offsetHours / sl.dayCapacity : 0;
+                            const fracWidth = sl.dayCapacity > 0 ? sl.hours / sl.dayCapacity : 1;
+                            const leftPct = dayIndex * dayWidthPct + fracStart * dayWidthPct;
+                            const widthPct = Math.max(fracWidth * dayWidthPct, 0.4);
+                            return (
+                              <div
+                                key={t.id + '-' + si}
+                                title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
+                                onClick={() => setSelectedId(t.id)}
+                                style={{
+                                  position: 'absolute',
+                                  left: `${leftPct}%`,
+                                  width: `${widthPct}%`,
+                                  top: 4 + lane * (largeBars ? 48 : 26),
+                                  height: largeBars ? 44 : 22,
+                                  background: selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length]),
+                                  outline: showCriticalPath && criticalPathIds.has(t.id) ? '2px solid #7f1d1d' : (selectedId === t.id ? '2px solid #1e40af' : 'none'),
+                                  borderRadius: 3,
+                                  cursor: 'pointer',
+                                  pointerEvents: 'auto',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    position: 'absolute',
+                                    left: 0,
+                                    top: 0,
+                                    bottom: 0,
+                                    width: `${t.pct}%`,
+                                    background: 'rgba(0,0,0,0.35)',
+                                    borderRadius: '4px 0 0 4px',
+                                  }}
+                                />
+                              </div>
+                            );
+                          })}
                           <div
                             style={{
                               position: 'absolute',
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              width: `${t.pct}%`,
-                              background: 'rgba(0,0,0,0.35)',
-                              borderRadius: '4px 0 0 4px',
+                              left: `${spanLeft}%`,
+                              width: `${spanWidth}%`,
+                              top: 4 + lane * (largeBars ? 48 : 26),
+                              height: largeBars ? 44 : 22,
+                              display: 'flex',
+                              alignItems: 'center',
+                              paddingLeft: 4,
+                              color: 'white',
+                              fontSize: largeBars ? 11 : 10,
+                              overflow: 'hidden',
+                              whiteSpace: 'nowrap',
+                              pointerEvents: 'none',
+                              zIndex: 2,
                             }}
-                          />
-                          {si === 0 && (
-                            <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10, flex: 1 }}>
+                          >
+                            <span style={{ lineHeight: largeBars ? '1.2' : 'normal' }}>
                               {largeBars ? (
                                 <>
                                   <div>{t.label}</div>
@@ -2313,11 +2336,9 @@ export default function App() {
                                 <>{t.label} ({t.hours}h) {t.pct}%</>
                               )}
                             </span>
-                          )}
-
+                          </div>
                         </div>
-                        );
-                      });
+                      );
                     })}
                   </div>
                 </div>
