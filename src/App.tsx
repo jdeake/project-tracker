@@ -2099,10 +2099,22 @@ export default function App() {
                     groups.get(key)!.tasks.push(t);
                   }
                   return Array.from(groups.values()).map((g) => {
-                    const start = g.tasks.reduce((m, t) => (t.start < m ? t.start : m), g.tasks[0].start);
+                    // Start at first open (not 100% complete) task; end at last task
+                    const openTasks = g.tasks.filter((t) => {
+                      const n = nodes.find((x) => x.id === t.id);
+                      return (n?.data.percentComplete ?? 0) < 100;
+                    });
+                    const startSrc = openTasks.length > 0 ? openTasks : g.tasks;
+                    const start = startSrc.reduce((m, t) => (t.start < m ? t.start : m), startSrc[0].start);
                     const finish = g.tasks.reduce((m, t) => (t.finish > m ? t.finish : m), g.tasks[0].finish);
                     const hours = g.tasks.reduce((s, t) => s + t.hours, 0);
                     const pct = Math.round(g.tasks.reduce((s, t) => s + t.pct, 0) / g.tasks.length);
+                    // Build daySlices spanning the full start-to-finish range
+                    const spanDays = Math.max(1, daysBetween(start, finish) + 1);
+                    const daySlices = [];
+                    for (let i = 0; i < spanDays; i++) {
+                      daySlices.push({ date: addDays(start, i), hours: 8, offsetHours: 0, dayCapacity: 8 });
+                    }
                     return {
                       id: g.id,
                       name: g.name,
@@ -2116,7 +2128,7 @@ export default function App() {
                         hours,
                         pct,
                         workPackage: g.tasks[0].workPackage,
-                        daySlices: [{ date: start, hours, offsetHours: 0, dayCapacity: 8 }],
+                        daySlices,
                       } as ScheduledTask],
                     };
                   });
@@ -2330,7 +2342,7 @@ export default function App() {
                   const laneStep = largeBars ? 48 : 26;
                   pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * laneStep + barH / 2 };
                 }
-                yOffset += rowHeight + 16; // border + margin + label padding/line-height buffer
+                yOffset += rowHeight + 18; // border + margin + label padding/line-height buffer
               }
               const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
               for (const e of edges) {
