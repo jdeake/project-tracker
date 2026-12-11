@@ -2147,6 +2147,13 @@ export default function App() {
                       const finish = ts.reduce((m, t) => (t.finish > m ? t.finish : m), ts[0].finish);
                       const hours = ts.reduce((s, t) => s + t.hours, 0);
                       const pct = Math.round(ts.reduce((s, t) => s + t.pct, 0) / ts.length);
+                      // Build daySlices spanning the full range so the bar draws correctly
+                      const spanDays = daysBetween(start, finish) + 1;
+                      const daySlices = [];
+                      for (let i = 0; i < spanDays; i++) {
+                        const d = addDays(start, i);
+                        daySlices.push({ date: d, hours: 8, offsetHours: 0, dayCapacity: 8 });
+                      }
                       return {
                         id: blockId,
                         label: block?.data.label || ts[0].label,
@@ -2156,7 +2163,7 @@ export default function App() {
                         hours,
                         pct,
                         workPackage: ts[0].workPackage,
-                        daySlices: [{ date: start, hours, offsetHours: 0, dayCapacity: 8 }],
+                        daySlices,
                       } as ScheduledTask;
                     });
                   })()
@@ -2268,30 +2275,7 @@ export default function App() {
                               <>{t.label} ({t.hours}h) {t.pct}%</>
                             )}
                           </span>
-                          {!showBlocks && si === 0 && (
-                            <span style={{ position: 'relative', zIndex: 2, display: 'flex', gap: 2, marginLeft: 4 }} onClick={(e) => e.stopPropagation()}>
-                              <button
-                                title="Increase priority (do sooner)"
-                                onClick={() => {
-                                  const node = nodes.find((n) => n.id === t.id);
-                                  if (!node) return;
-                                  const cur = node.data.priorityBoost || 0;
-                                  setNodes((nds) => nds.map((n) => n.id === t.id ? { ...n, data: { ...n.data, priorityBoost: cur + 1 } } : n));
-                                }}
-                                style={{ fontSize: 9, padding: '0 3px', background: 'rgba(255,255,255,0.3)', border: 'none', borderRadius: 2, cursor: 'pointer', color: 'white' }}
-                              >▲</button>
-                              <button
-                                title="Decrease priority (do later)"
-                                onClick={() => {
-                                  const node = nodes.find((n) => n.id === t.id);
-                                  if (!node) return;
-                                  const cur = node.data.priorityBoost || 0;
-                                  setNodes((nds) => nds.map((n) => n.id === t.id ? { ...n, data: { ...n.data, priorityBoost: Math.max(0, cur - 1) } } : n));
-                                }}
-                                style={{ fontSize: 9, padding: '0 3px', background: 'rgba(255,255,255,0.3)', border: 'none', borderRadius: 2, cursor: 'pointer', color: 'white' }}
-                              >▼</button>
-                            </span>
-                          )}
+
                         </div>
                         );
                       });
@@ -2301,7 +2285,7 @@ export default function App() {
               );
             })}
             {showPredLinks && (() => {
-              const visiblePeople = [...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person];
+              const visiblePeople = swimMode === 'blocks' || swimMode === 'subtitles' ? [] : [...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person];
               const pos: Record<string, { xStart: number; xEnd: number; y: number }> = {};
               let yOffset = 0;
               for (const p of visiblePeople) {
@@ -2340,7 +2324,7 @@ export default function App() {
                   const laneStep = largeBars ? 48 : 26;
                   pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * laneStep + barH / 2 };
                 }
-                yOffset += rowHeight + 8 + 2; // +2 for 1px border top+bottom
+                yOffset += rowHeight + 10; // +2 for 1px border top+bottom, +8 marginBottom
               }
               const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
               for (const e of edges) {
