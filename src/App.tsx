@@ -2300,18 +2300,20 @@ export default function App() {
                               borderRadius: '4px 0 0 4px',
                             }}
                           />
-                          <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10, flex: 1 }}>
-                            {largeBars ? (
-                              <>
-                                <div>{t.label}</div>
-                                <div style={{ fontSize: 9, opacity: 0.9 }}>
-                                  {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
-                                </div>
-                              </>
-                            ) : (
-                              <>{t.label} ({t.hours}h) {t.pct}%</>
-                            )}
-                          </span>
+                          {si === 0 && (
+                            <span style={{ position: 'relative', zIndex: 1, lineHeight: largeBars ? '1.2' : 'normal', fontSize: largeBars ? 11 : 10, flex: 1 }}>
+                              {largeBars ? (
+                                <>
+                                  <div>{t.label}</div>
+                                  <div style={{ fontSize: 9, opacity: 0.9 }}>
+                                    {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
+                                  </div>
+                                </>
+                              ) : (
+                                <>{t.label} ({t.hours}h) {t.pct}%</>
+                              )}
+                            </span>
+                          )}
 
                         </div>
                         );
