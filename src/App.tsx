@@ -1196,7 +1196,25 @@ export default function App() {
 
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
-        let cursor = personId ? personNext[personId] || todayStr() : todayStr();
+        // Start from the earliest day where this person has remaining capacity
+        // (after predecessor constraints), not from personNext which only moves forward.
+        // This lets lower-priority tasks fill gaps left by higher-priority work.
+        let cursor = todayStr();
+        if (personId) {
+          const personStart = person?.startDate || todayStr();
+          if (personStart > cursor) cursor = personStart;
+          // Scan forward from today looking for a day with remaining capacity
+          let scan = cursor;
+          let found = false;
+          for (let d = 0; d < 365 && !found; d++) {
+            if (!isNonWorkingDay(scan)) {
+              const remain = getRemaining(personId, scan, 8 * Math.max(person?.defaultAllocation ?? 1, 0.1));
+              if (remain > 0.01) { cursor = scan; found = true; break; }
+            }
+            scan = addWorkingDays(scan, 1);
+          }
+          if (!found) cursor = personNext[personId] || todayStr();
+        }
 
         // Honor task-level earliest start date if set
         if (node.data.startDate && node.data.startDate > cursor) {
