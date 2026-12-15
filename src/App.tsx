@@ -84,12 +84,14 @@ type TaskData = {
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
   subtitle?: string; // specific label for this instance (e.g. ECN number)
   priorityBoost?: number; // positive = higher priority (scheduled sooner)
+  parallelInstances?: number; // max simultaneous instances (multiplies throughput for this task)
 };
 type DaySlice = {
   date: string;
   hours: number;
   offsetHours: number; // hours already used in the day before this slice
   dayCapacity: number;
+  stackIndex?: number; // for parallel stacking
 };
 type ScheduledTask = {
   id: string;
@@ -298,12 +300,20 @@ export default function App() {
   const [templates, setTemplates] = useState<TaskTemplate[]>(saved?.templates || defaultTemplates);
   const [groups, setGroups] = useState<Group[]>(saved?.groups || []);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
-  const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments'>('diagram');
+  const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments' | 'holidays'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month' | 'blocks' | 'subtitles'>('package');
   const [dayOffset, setDayOffset] = useState(0);
   const [showBlocks, setShowBlocks] = useState(false);
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
+  const [customHolidays, setCustomHolidays] = useState<string[]>(saved?.customHolidays || []);
+  const allHolidays = useMemo(() => {
+    const s = new Set(DEFAULT_HOLIDAYS);
+    customHolidays.forEach((h) => { if (h) s.add(h); });
+    return s;
+  }, [customHolidays]);
+  const isNonWorking = (d: string) => isNonWorkingDay(d, allHolidays);
+  const addWorking = (d: string, n: number) => addWorkingDays(d, n, allHolidays);
   const [showCriticalPath, setShowCriticalPath] = useState(false);
   const [showPredLinks, setShowPredLinks] = useState(false);
   const [largeBars, setLargeBars] = useState(false);
@@ -344,7 +354,7 @@ export default function App() {
       };
       return [...h, snap].slice(-30);
     });
-  }, [nodes, edges, departments, people, templates, groups, baselines]);
+  }, [nodes, edges, departments, people, templates, groups, baselines, customHolidays]);
 
   const undo = useCallback(() => {
     if (history.length === 0) return;
@@ -472,7 +482,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const data = { nodes, edges, departments, people, templates, groups, baselines };
+    const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
     }
@@ -494,6 +504,7 @@ export default function App() {
             setPeople(data.people || defaultPeople);
             setTemplates(data.templates || defaultTemplates);
             setGroups(data.groups || []);
+            if (data.customHolidays) setCustomHolidays(data.customHolidays);
             setBaselines(data.baselines || []);
             setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 100);
           }
@@ -1041,6 +1052,13 @@ export default function App() {
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, instances: safe } } : n))
     );
   };
+  const setParallelInstances = (nodeId: string, parallel: number) => {
+    const safe = Math.max(1, Math.floor(parallel) || 1);
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parallelInstances: safe } } : n))
+    );
+  };
 
   const setStartDate = (nodeId: string, date: string | undefined) => {
     pushHistory();
@@ -1207,11 +1225,11 @@ export default function App() {
           let scan = cursor;
           let found = false;
           for (let d = 0; d < 365 && !found; d++) {
-            if (!isNonWorkingDay(scan)) {
+            if (!isNonWorking(scan)) {
               const remain = getRemaining(personId, scan, 8 * Math.max(person?.defaultAllocation ?? 1, 0.1));
               if (remain > 0.01) { cursor = scan; found = true; break; }
             }
-            scan = addWorkingDays(scan, 1);
+            scan = addWorking(scan, 1);
           }
           if (!found) cursor = personNext[personId] || todayStr();
         }
@@ -1221,20 +1239,23 @@ export default function App() {
           cursor = node.data.startDate;
         }
 
-        while (isNonWorkingDay(cursor)) {
-          cursor = addWorkingDays(cursor, 1);
+        while (isNonWorking(cursor)) {
+          cursor = addWorking(cursor, 1);
         }
 
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
         const durMult = node.data.durationMultiplier ?? 1;
+        const parallel = Math.max(1, node.data.parallelInstances ?? 1);
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
+        // Parallel multiplies work done but keeps the same duration
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult * parallel;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
-        const dailyCap = 8 * Math.max(alloc, 0.1);
+        // Capacity also multiplied so duration stays the same
+        const dailyCap = 8 * Math.max(alloc, 0.1) * parallel;
 
         // Latest predecessor finish wins (date + fraction of that day)
         let latestPredDate = cursor;
@@ -1257,13 +1278,13 @@ export default function App() {
         let finish = cursor;
         const daySlices: DaySlice[] = [];
         while (hoursLeft > 0.01) {
-          if (isNonWorkingDay(cursor)) {
-            cursor = addWorkingDays(cursor, 1);
+          if (isNonWorking(cursor)) {
+            cursor = addWorking(cursor, 1);
             continue;
           }
           const remain = personId ? getRemaining(personId, cursor, dailyCap) : dailyCap;
           if (remain <= 0.01) {
-            cursor = addWorkingDays(cursor, 1);
+            cursor = addWorking(cursor, 1);
             continue;
           }
           // On the latest predecessor's finish day, do not start before its finish fraction of the day
@@ -1288,7 +1309,7 @@ export default function App() {
             }
           }
           if (effectiveRemain <= 0.01) {
-            cursor = addWorkingDays(cursor, 1);
+            cursor = addWorking(cursor, 1);
             continue;
           }
           if (!start) start = cursor;
@@ -1298,7 +1319,7 @@ export default function App() {
           if (personId) consume(personId, cursor, use);
           hoursLeft -= use;
           finish = cursor;
-          if (hoursLeft > 0.01) cursor = addWorkingDays(cursor, 1);
+          if (hoursLeft > 0.01) cursor = addWorking(cursor, 1);
         }
         if (!start) start = cursor;
 
@@ -1311,13 +1332,13 @@ export default function App() {
           // Rebuild slices from today forward using remaining hours only
           const newSlices: DaySlice[] = [];
           let cursor2 = today;
-          while (isNonWorkingDay(cursor2)) cursor2 = addWorkingDays(cursor2, 1);
+          while (isNonWorking(cursor2)) cursor2 = addWorking(cursor2, 1);
           let newStart: string | null = null;
           let newFinish = cursor2;
           while (remainingHours > 0.01) {
-            if (isNonWorkingDay(cursor2)) { cursor2 = addWorkingDays(cursor2, 1); continue; }
+            if (isNonWorking(cursor2)) { cursor2 = addWorking(cursor2, 1); continue; }
             const remain = personId ? getRemaining(personId, cursor2, dailyCap) : dailyCap;
-            if (remain <= 0.01) { cursor2 = addWorkingDays(cursor2, 1); continue; }
+            if (remain <= 0.01) { cursor2 = addWorking(cursor2, 1); continue; }
             if (!newStart) newStart = cursor2;
             const use = Math.min(remainingHours, remain);
             const offsetHours = dailyCap - remain;
@@ -1325,7 +1346,7 @@ export default function App() {
             if (personId) consume(personId, cursor2, use);
             remainingHours -= use;
             newFinish = cursor2;
-            if (remainingHours > 0.01) cursor2 = addWorkingDays(cursor2, 1);
+            if (remainingHours > 0.01) cursor2 = addWorking(cursor2, 1);
           }
           if (newStart) {
             start = newStart;
@@ -1369,7 +1390,7 @@ export default function App() {
         } else if (personId) {
           const last = daySlices[daySlices.length - 1];
           if (last && (last.offsetHours + last.hours) >= last.dayCapacity - 0.01) {
-            personNext[personId] = addWorkingDays(finish, 1);
+            personNext[personId] = addWorking(finish, 1);
           } else {
             personNext[personId] = finish;
           }
@@ -1386,7 +1407,7 @@ export default function App() {
           personId,
           start,
           finish,
-          hours: baseHours * instances * (node.data.durationMultiplier ?? 1),
+          hours: baseHours * instances * (node.data.durationMultiplier ?? 1) * parallel,
           pct: node.data.percentComplete ?? 0,
           daySlices,
         });
@@ -1418,7 +1439,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, nodes.map(n => n.id).join(',')]);
+  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays, nodes.map(n => n.id).join(',')]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -1462,12 +1483,12 @@ export default function App() {
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
       if (swimMode === 'weekly') {
-        const base = addWorkingDays(today, dayOffset);
+        const base = addWorking(today, dayOffset);
         const work: string[] = [];
         let d = new Date(base + 'T00:00:00');
         while (work.length < 6) {
           const ds = d.toISOString().slice(0, 10);
-          if (!isNonWorkingDay(ds)) work.push(ds);
+          if (!isNonWorking(ds)) work.push(ds);
           d.setDate(d.getDate() + 1);
         }
         if (work.some((d) => t.start <= d && d <= t.finish)) return true;
@@ -1542,9 +1563,9 @@ export default function App() {
     const today = todayStr();
     // Daily: yesterday + today + tomorrow (working days only)
     if (swimMode === 'daily') {
-      const center = addWorkingDays(today, dayOffset);
+      const center = addWorking(today, dayOffset);
       const yesterday = prevWorkingDay(center);
-      const tomorrow = addWorkingDays(center, 1);
+      const tomorrow = addWorking(center, 1);
       const start = yesterday;
       const end = tomorrow;
       const allDays = [yesterday, center, tomorrow];
@@ -1561,16 +1582,16 @@ export default function App() {
     }
     // Weekly: next 5 working days + 1 extra day
     if (swimMode === 'weekly') {
-      const base = addWorkingDays(today, dayOffset);
+      const base = addWorking(today, dayOffset);
       const work: string[] = [];
       let d = new Date(base + 'T00:00:00');
       while (work.length < 6) {
         const ds = d.toISOString().slice(0, 10);
-        if (!isNonWorkingDay(ds)) work.push(ds);
+        if (!isNonWorking(ds)) work.push(ds);
         d.setDate(d.getDate() + 1);
       }
       const start = work[0] || base;
-      const end = work[work.length - 1] || addWorkingDays(start, 5);
+      const end = work[work.length - 1] || addWorking(start, 5);
       const allDays = getDaysInRange(start, end);
       const total = Math.max(daysBetween(start, end), 1);
       return { minDate: start, maxDate: end, totalDays: total, dayLabels: allDays };
@@ -1579,12 +1600,12 @@ export default function App() {
     const all = filteredScheduled;
     if (all.length === 0) {
       const t = today;
-      const end = addWorkingDays(t, 21);
+      const end = addWorking(t, 21);
       return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
     }
     const min = all.reduce((m, t) => (t.start < m ? t.start : m), all[0].start);
     let max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
-    max = addWorkingDays(max, 1); // one extra day
+    max = addWorking(max, 1); // one extra day
     const total = Math.max(daysBetween(min, max), 1);
     const allDays = getDaysInRange(min, max);
     const step = total <= 14 ? 1 : total <= 40 ? 2 : total <= 90 ? 5 : 10;
@@ -1732,6 +1753,7 @@ export default function App() {
           <button style={tabStyle(view === 'templates')} onClick={() => setView('templates')}>Templates</button>
           <button style={tabStyle(view === 'people')} onClick={() => setView('people')}>People</button>
           <button style={tabStyle(view === 'departments')} onClick={() => setView('departments')}>Departments</button>
+          <button style={tabStyle(view === 'holidays')} onClick={() => setView('holidays')}>Holidays</button>
           <button onClick={addPhase}>+ Work Package</button>
           <button onClick={addBlock}>+ Block</button>
           <span style={{ marginLeft: 8, fontSize: 12 }}>Link:</span>
@@ -1884,6 +1906,17 @@ export default function App() {
                       step="0.1"
                       value={selectedNode.data.durationMultiplier ?? 1}
                       onChange={(e) => setDurationMultiplier(selectedId, Number(e.target.value))}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                    <label>Parallel Instances (max simultaneous, multiplies throughput)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={selectedNode.data.parallelInstances ?? 1}
+                      onChange={(e) => setParallelInstances(selectedId, Number(e.target.value))}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
@@ -2305,6 +2338,11 @@ export default function App() {
                             const widthPct = Math.max(fracWidth * dayWidthPct, 0.4);
                             const thisShade = Math.min(shadeRemaining, widthPct);
                             shadeRemaining -= thisShade;
+                            // Parallel stacking: render up to N stacked bars
+                            const parallel = Math.max(1, (nodes.find((n) => n.id === t.id)?.data.parallelInstances) ?? 1);
+                            const stackCount = Math.min(parallel, Math.max(1, Math.ceil((t.hours || 1) / 8)));
+                            const barH = largeBars ? 44 : 22;
+                            const stackH = Math.max(4, Math.floor(barH / stackCount) - 1);
                             return (
                               <div
                                 key={t.id + '-' + si}
@@ -2316,26 +2354,42 @@ export default function App() {
                                   width: `${widthPct}%`,
                                   top: 4 + lane * (largeBars ? 48 : 26),
                                   height: largeBars ? 44 : 22,
-                                  background: selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length]),
-                                  outline: showCriticalPath && criticalPathIds.has(t.id) ? '2px solid #7f1d1d' : (selectedId === t.id ? '2px solid #1e40af' : 'none'),
-                                  borderRadius: 3,
-                                  cursor: 'pointer',
-                                  pointerEvents: 'auto',
+                                  pointerEvents: 'none',
                                 }}
                               >
-                                {thisShade > 0 && (
+                                {Array.from({ length: stackCount }).map((_, stk) => (
                                   <div
+                                    key={t.id + '-' + si + '-stk-' + stk}
+                                    title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nParallel ${stk + 1}/${stackCount}\nClick to edit`}
+                                    onClick={() => setSelectedId(t.id)}
                                     style={{
                                       position: 'absolute',
                                       left: 0,
-                                      top: 0,
-                                      bottom: 0,
-                                      width: `${(thisShade / widthPct) * 100}%`,
-                                      background: 'rgba(0,0,0,0.35)',
-                                      borderRadius: '4px 0 0 4px',
+                                      right: 0,
+                                      top: stk * (stackH + 1),
+                                      height: stackH,
+                                      background: t.pct >= 100 ? 'transparent' : (selectedId === t.id ? '#1d4ed8' : (showCriticalPath && criticalPathIds.has(t.id) ? '#dc2626' : barColors[i % barColors.length])),
+                                      outline: t.pct >= 100 ? '1px solid #000' : (showCriticalPath && criticalPathIds.has(t.id) ? '1px solid #7f1d1d' : (selectedId === t.id ? '1px solid #1e40af' : 'none')),
+                                      borderRadius: 2,
+                                      cursor: 'pointer',
+                                      pointerEvents: 'auto',
                                     }}
-                                  />
-                                )}
+                                  >
+                                    {t.pct < 100 && thisShade > 0 && (
+                                      <div
+                                        style={{
+                                          position: 'absolute',
+                                          left: 0,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: `${(thisShade / widthPct) * 100}%`,
+                                          background: 'rgba(0,0,0,0.35)',
+                                          borderRadius: '2px 0 0 2px',
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                ))}
                               </div>
                             );
                           })}
@@ -2359,7 +2413,7 @@ export default function App() {
                                   display: 'flex',
                                   alignItems: 'center',
                                   paddingLeft: 4,
-                                  color: 'white',
+                                  color: t.pct >= 100 ? '#000' : 'white',
                                   fontSize: largeBars ? 11 : 10,
                                   overflow: 'hidden',
                                   whiteSpace: 'nowrap',
@@ -3023,6 +3077,25 @@ export default function App() {
               </div>
             ))}
             <button onClick={() => setDepartments((ds) => [...ds, { id: `d-${Date.now()}`, number: '999', rate: 75 }])}>+ Department</button>
+          </div>
+        )}
+
+        {view === 'holidays' && (
+          <div style={{ flex: 1, padding: 16 }}>
+            <h2>Custom Holidays</h2>
+            <p style={{ fontSize: 13, color: '#666', marginBottom: 12 }}>Add dates (YYYY-MM-DD) that should be treated as non-working days, in addition to weekends and the built-in holidays.</p>
+            {customHolidays.map((h, i) => (
+              <div key={i} style={{ marginBottom: 8, display: 'flex', gap: 8, alignItems: 'center' }}>
+                <input
+                  type="date"
+                  value={h}
+                  onChange={(e) => setCustomHolidays((hs) => hs.map((x, j) => j === i ? e.target.value : x))}
+                  style={{ width: 160 }}
+                />
+                <button onClick={() => setCustomHolidays((hs) => hs.filter((_, j) => j !== i))} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
+              </div>
+            ))}
+            <button onClick={() => setCustomHolidays((hs) => [...hs, todayStr()])}>+ Holiday</button>
           </div>
         )}
 
