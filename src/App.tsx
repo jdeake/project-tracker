@@ -60,6 +60,7 @@ type TaskTemplate = {
   id: string;
   name: string;
   estimatedHours: number;
+  parallelInstances?: number; // for CCB approval simulation only
 };
 type GroupMember = {
   personId: string;
@@ -844,6 +845,7 @@ export default function App() {
         estimatedHours: template.estimatedHours,
         percentComplete: 0,
         templateId: template.id,
+        parallelInstances: template.parallelInstances,
       },
       position: { x: 25 + (siblings.length % 2) * 210, y: 45 + Math.floor(siblings.length / 2) * 75 },
       parentNode: parentId,
@@ -1246,7 +1248,8 @@ export default function App() {
         const baseHours = getLiveHours(node);
         const instances = node.data.instances ?? 1;
         const durMult = node.data.durationMultiplier ?? 1;
-        const parallel = Math.max(1, node.data.parallelInstances ?? 1);
+        const tmpl = templates.find((t) => t.id === node.data.templateId);
+        const parallel = Math.max(1, tmpl?.parallelInstances ?? node.data.parallelInstances ?? 1);
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
         // Parallel multiplies work done but keeps the same duration
@@ -1439,7 +1442,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays, nodes.map(n => n.id).join(',')]);
+  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays, nodes.map(n => n.id).join(',')]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -1910,7 +1913,7 @@ export default function App() {
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
-                    <label>Parallel Instances (max simultaneous, multiplies throughput)</label>
+                    <label>Parallel Instances (CCB approval simulation only)</label>
                     <input
                       type="number"
                       min="1"
@@ -2339,7 +2342,9 @@ export default function App() {
                             const thisShade = Math.min(shadeRemaining, widthPct);
                             shadeRemaining -= thisShade;
                             // Parallel stacking: render up to N stacked bars
-                            const parallel = Math.max(1, (nodes.find((n) => n.id === t.id)?.data.parallelInstances) ?? 1);
+                            const taskNode = nodes.find((n) => n.id === t.id);
+                            const tmpl = templates.find((tp) => tp.id === taskNode?.data.templateId);
+                            const parallel = Math.max(1, tmpl?.parallelInstances ?? taskNode?.data.parallelInstances ?? 1);
                             const stackCount = Math.min(parallel, Math.max(1, Math.ceil((t.hours || 1) / 8)));
                             const barH = largeBars ? 44 : 22;
                             const stackH = Math.max(4, Math.floor(barH / stackCount) - 1);
@@ -2930,8 +2935,22 @@ export default function App() {
                   style={{ width: 80, marginLeft: 8 }}
                 />
                 hours
+                <span style={{ marginLeft: 12, fontSize: 12 }}>Parallel:</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={tmpl.parallelInstances ?? 1}
+                  onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, parallelInstances: Math.max(1, Number(e.target.value) || 1) } : x))}
+                  onMouseDown={focusAndStop}
+                  onKeyDown={stopKey}
+                  style={{ width: 50, marginLeft: 4 }}
+                  title="Parallel instances (CCB approval simulation only)"
+                />
+                <span style={{ marginLeft: 4, fontSize: 11, color: '#888' }}>(CCB approval simulation only)</span>
               </div>
             ))}
+            <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances is intended to simulate CCB approval only.</p>
             <button onClick={() => setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }])}>+ Template</button>
 
             <h2 style={{ marginTop: 32 }}>Groups</h2>
