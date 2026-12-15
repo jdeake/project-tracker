@@ -1162,6 +1162,15 @@ export default function App() {
       personNext[p.id] = p.startDate || todayStr();
     });
 
+    // Parallel slot tracking: personId|templateId|date -> count of concurrent instances
+    const parallelSlots: Record<string, number> = {};
+    const getParallelKey = (pid: string, tmplId: string, date: string) => `${pid}|${tmplId}|${date}`;
+    const getParallelCount = (pid: string, tmplId: string, date: string) => parallelSlots[getParallelKey(pid, tmplId, date)] || 0;
+    const useParallelSlot = (pid: string, tmplId: string, date: string) => {
+      const k = getParallelKey(pid, tmplId, date);
+      parallelSlots[k] = (parallelSlots[k] || 0) + 1;
+    };
+
     const getDayKey = (pid: string, date: string) => `${pid}|${date}`;
     const getRemaining = (pid: string, date: string, dailyCap: number) => {
       const k = getDayKey(pid, date);
@@ -1216,11 +1225,12 @@ export default function App() {
 
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
-        // Start from the earliest day where this person has remaining capacity
-        // (after predecessor constraints), not from personNext which only moves forward.
-        // This lets lower-priority tasks fill gaps left by higher-priority work.
+        const tmplEarly = templates.find((t) => t.id === node.data.templateId);
+        const parallelEarly = Math.max(1, tmplEarly?.parallelInstances ?? node.data.parallelInstances ?? 1);
+        const isParallelEarly = parallelEarly > 1;
+        // Parallel tasks start as early as possible (after predecessors); others scan for capacity
         let cursor = todayStr();
-        if (personId) {
+        if (personId && !isParallelEarly) {
           const personStart = person?.startDate || todayStr();
           if (personStart > cursor) cursor = personStart;
           // Scan forward from today looking for a day with remaining capacity
@@ -1234,6 +1244,9 @@ export default function App() {
             scan = addWorking(scan, 1);
           }
           if (!found) cursor = personNext[personId] || todayStr();
+        } else if (personId) {
+          const personStart = person?.startDate || todayStr();
+          if (personStart > cursor) cursor = personStart;
         }
 
         // Honor task-level earliest start date if set
@@ -1250,15 +1263,14 @@ export default function App() {
         const durMult = node.data.durationMultiplier ?? 1;
         const tmpl = templates.find((t) => t.id === node.data.templateId);
         const parallel = Math.max(1, tmpl?.parallelInstances ?? node.data.parallelInstances ?? 1);
+        const isParallel = parallel > 1;
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
-        // Parallel multiplies work done but keeps the same duration
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult * parallel;
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
-        // Capacity also multiplied so duration stays the same
-        const dailyCap = 8 * Math.max(alloc, 0.1) * parallel;
+        const dailyCap = 8 * Math.max(alloc, 0.1);
 
         // Latest predecessor finish wins (date + fraction of that day)
         let latestPredDate = cursor;
@@ -1285,14 +1297,25 @@ export default function App() {
             cursor = addWorking(cursor, 1);
             continue;
           }
-          const remain = personId ? getRemaining(personId, cursor, dailyCap) : dailyCap;
-          if (remain <= 0.01) {
-            cursor = addWorking(cursor, 1);
-            continue;
+          // Parallel tasks bypass normal capacity; limited only by their own slot count
+          let remain: number;
+          if (isParallel && personId && node.data.templateId) {
+            const slotCount = getParallelCount(personId, node.data.templateId, cursor);
+            if (slotCount >= parallel) {
+              cursor = addWorking(cursor, 1);
+              continue;
+            }
+            remain = dailyCap; // full day available for this parallel slot
+          } else {
+            remain = personId ? getRemaining(personId, cursor, dailyCap) : dailyCap;
+            if (remain <= 0.01) {
+              cursor = addWorking(cursor, 1);
+              continue;
+            }
           }
           // On the latest predecessor's finish day, do not start before its finish fraction of the day
           let effectiveRemain = remain;
-          let effectiveOffset = dailyCap - remain;
+          let effectiveOffset = isParallel ? 0 : (dailyCap - remain);
           // Safeguard: if capacity has already been used on this day, force offset
           if (personId) {
             const k = getDayKey(personId, cursor);
@@ -1319,7 +1342,13 @@ export default function App() {
           const use = Math.min(hoursLeft, effectiveRemain);
           const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
-          if (personId) consume(personId, cursor, use);
+          if (personId) {
+            if (isParallel && node.data.templateId) {
+              useParallelSlot(personId, node.data.templateId, cursor);
+            } else {
+              consume(personId, cursor, use);
+            }
+          }
           hoursLeft -= use;
           finish = cursor;
           if (hoursLeft > 0.01) cursor = addWorking(cursor, 1);
@@ -1410,7 +1439,7 @@ export default function App() {
           personId,
           start,
           finish,
-          hours: baseHours * instances * (node.data.durationMultiplier ?? 1) * parallel,
+          hours: baseHours * instances * (node.data.durationMultiplier ?? 1),
           pct: node.data.percentComplete ?? 0,
           daySlices,
         });
@@ -2950,7 +2979,7 @@ export default function App() {
                 <span style={{ marginLeft: 4, fontSize: 11, color: '#888' }}>(CCB approval simulation only)</span>
               </div>
             ))}
-            <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances is intended to simulate CCB approval only.</p>
+            <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances (CCB approval simulation only): allows this task to run even when the assignee is busy, up to the max count.</p>
             <button onClick={() => setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }])}>+ Template</button>
 
             <h2 style={{ marginTop: 32 }}>Groups</h2>
