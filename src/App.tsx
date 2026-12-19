@@ -183,9 +183,13 @@ function isHoliday(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDAYS): b
   return holidays.has(dateStr);
 }
 
+function parseDateUTC(dateStr: string): Date {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
 function isWeekend(dateStr: string): boolean {
-  const d = new Date(dateStr + 'T00:00:00');
-  const dow = d.getDay();
+  const d = parseDateUTC(dateStr);
+  const dow = d.getUTCDay();
   return dow === 0 || dow === 6;
 }
 
@@ -195,10 +199,10 @@ function isNonWorkingDay(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDA
 
 function addWorkingDays(dateStr: string, days: number, holidays: Set<string> = DEFAULT_HOLIDAYS): string {
   if (days <= 0) return dateStr;
-  let d = new Date(dateStr + 'T00:00:00');
+  let d = parseDateUTC(dateStr);
   let added = 0;
   while (added < days) {
-    d.setDate(d.getDate() + 1);
+    d.setUTCDate(d.getUTCDate() + 1);
     const ds = d.toISOString().slice(0, 10);
     if (!isNonWorkingDay(ds, holidays)) added++;
   }
@@ -219,32 +223,32 @@ function nowDateTime(): string {
 }
 
 function addDays(dateStr: string, days: number): string {
-  const d = new Date(dateStr + 'T12:00:00');
-  d.setDate(d.getDate() + days);
+  const d = parseDateUTC(dateStr);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
 function daysBetween(a: string, b: string): number {
-  const da = new Date(a + 'T00:00:00');
-  const db = new Date(b + 'T00:00:00');
+  const da = parseDateUTC(a);
+  const db = parseDateUTC(b);
   return Math.round((db.getTime() - da.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 function nextWorkDays(n: number): string[] {
   const days: string[] = [];
-  let d = new Date();
+  let d = parseDateUTC(todayStr());
   while (days.length < n) {
     const ds = d.toISOString().slice(0, 10);
     if (!isNonWorkingDay(ds)) days.push(ds);
-    d.setDate(d.getDate() + 1);
+    d.setUTCDate(d.getUTCDate() + 1);
   }
   return days;
 }
 
 function prevWorkingDay(dateStr: string): string {
-  let d = new Date(dateStr + 'T00:00:00');
+  let d = parseDateUTC(dateStr);
   while (true) {
-    d.setDate(d.getDate() - 1);
+    d.setUTCDate(d.getUTCDate() - 1);
     const ds = d.toISOString().slice(0, 10);
     if (!isNonWorkingDay(ds)) return ds;
   }
@@ -252,11 +256,11 @@ function prevWorkingDay(dateStr: string): string {
 
 function getDaysInRange(start: string, end: string): string[] {
   const days: string[] = [];
-  let d = new Date(start + 'T00:00:00');
-  const endD = new Date(end + 'T00:00:00');
+  let d = parseDateUTC(start);
+  const endD = parseDateUTC(end);
   while (d <= endD) {
     days.push(d.toISOString().slice(0, 10));
-    d.setDate(d.getDate() + 1);
+    d.setUTCDate(d.getUTCDate() + 1);
   }
   return days;
 }
@@ -308,6 +312,7 @@ export default function App() {
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
   const [customHolidays, setCustomHolidays] = useState<string[]>(saved?.customHolidays || []);
+  const [hydrated, setHydrated] = useState(false);
   const allHolidays = useMemo(() => {
     const s = new Set(DEFAULT_HOLIDAYS);
     customHolidays.forEach((h) => { if (h) s.add(h); });
@@ -483,6 +488,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
     const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
@@ -492,13 +498,15 @@ export default function App() {
     } catch (e) {
       console.warn('Could not save to localStorage', e);
     }
-  }, [nodes, edges, departments, people, templates, groups, baselines]);
+  }, [hydrated, nodes, edges, departments, people, templates, groups, baselines, customHolidays]);
 
   useEffect(() => {
-    if ((window as any).electronAPI?.loadData) {
-      (window as any).electronAPI.loadData()
-        .then((data: any) => {
-          if (data?.nodes) {
+    let cancelled = false;
+    async function load() {
+      try {
+        if ((window as any).electronAPI?.loadData) {
+          const data = await (window as any).electronAPI.loadData();
+          if (!cancelled && data?.nodes) {
             setNodes(data.nodes);
             setEdges(data.edges || []);
             setDepartments(data.departments || defaultDepartments);
@@ -509,9 +517,15 @@ export default function App() {
             setBaselines(data.baselines || []);
             setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 100);
           }
-        })
-        .catch((err: any) => console.error('Load failed', err));
+        }
+      } catch (err) {
+        console.error('Load failed', err);
+      } finally {
+        if (!cancelled) setHydrated(true);
+      }
     }
+    load();
+    return () => { cancelled = true; };
   }, []);
 
   const getLiveHours = useCallback((node: Node<TaskData>): number => {
@@ -1182,6 +1196,10 @@ export default function App() {
       const k = getDayKey(pid, date);
       dayCapacity[k] = (dayCapacity[k] ?? 0) - hours;
     };
+    const release = (pid: string, date: string, hours: number) => {
+      const k = getDayKey(pid, date);
+      dayCapacity[k] = (dayCapacity[k] ?? 0) + hours;
+    };
 
     const result: ScheduledTask[] = [];
     const done = new Set<string>();
@@ -1360,6 +1378,12 @@ export default function App() {
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
         if (pct < 100 && start < today) {
+          // Release the first allocation so we don't double-consume
+          if (personId && !isParallel) {
+            for (const sl of daySlices) {
+              release(personId, sl.date, sl.hours);
+            }
+          }
           const remainingFraction = (100 - pct) / 100;
           let remainingHours = (baseHours * instances * (node.data.durationMultiplier ?? 1)) * remainingFraction;
           // Rebuild slices from today forward using remaining hours only
