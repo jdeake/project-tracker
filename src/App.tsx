@@ -1777,12 +1777,14 @@ export default function App() {
     const aCost = aTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
-      return s + rate * t.hours * (person?.defaultAllocation ?? 1);
+      const node = nodes.find((n) => n.id === t.id);
+      return s + getTaskCost(node, person, rate, t.hours);
     }, 0);
     const bCost = bTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
-      return s + rate * t.hours * (person?.defaultAllocation ?? 1);
+      const node = nodes.find((n) => n.id === t.id);
+      return s + getTaskCost(node, person, rate, t.hours);
     }, 0);
     return {
       aHours,
@@ -2946,10 +2948,7 @@ export default function App() {
                 const person = people.find((p) => p.id === t.personId);
                 const rate = getRate(t.personId);
                 const taskNode = nodes.find((n) => n.id === t.id);
-                const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
-                  ? taskNode.data.allocation
-                  : (person?.defaultAllocation ?? 1);
-                return s + rate * t.hours * (alloc || 1);
+                return s + getTaskCost(taskNode, person, rate, t.hours);
               }, 0);
               return (
                 <p style={{ marginTop: 12 }}>
