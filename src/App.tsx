@@ -33,8 +33,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
           <h2>Something went wrong</h2>
           <pre style={{ background: '#fee', padding: 16, borderRadius: 8, overflow: 'auto' }}>
             {this.state.error?.message}
-            {'\n\n'}
-            {this.state.error?.stack}
+            {import.meta.env.DEV && this.state.error?.stack ? '\n\n' + this.state.error.stack : ''}
           </pre>
           <button onClick={() => window.location.reload()}>Reload</button>
         </div>
@@ -297,7 +296,7 @@ function focusAndStop(e: React.MouseEvent) {
 }
 
 export default function App() {
-  const saved = loadSaved();
+  const saved = useMemo(() => loadSaved(), []);
   const [nodes, setNodes, onNodesChange] = useNodesState(saved?.nodes || defaultNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(saved?.edges || []);
   const [departments, setDepartments] = useState<Department[]>(saved?.departments || defaultDepartments);
@@ -675,7 +674,7 @@ export default function App() {
         )
       );
     },
-    [setEdges, pushHistory, canLink, linkMode]
+    [setEdges, pushHistory, canLink]
   );
 
   const getDescendants = useCallback((nodeId: string): string[] => {
@@ -1064,20 +1063,21 @@ export default function App() {
   };
 
   const setDurationMultiplier = (nodeId: string, mult: number) => {
-    const safe = Math.max(0.1, mult || 1);
+    const safe = clamp(mult, 0.1, 100);
+    pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, durationMultiplier: safe } } : n))
     );
   };
   const setInstances = (nodeId: string, count: number) => {
-    const safe = Math.max(1, Math.floor(count) || 1);
+    const safe = clamp(Math.floor(count), 1, 1000);
     pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, instances: safe } } : n))
     );
   };
   const setParallelInstances = (nodeId: string, parallel: number) => {
-    const safe = Math.max(1, Math.floor(parallel) || 1);
+    const safe = clamp(Math.floor(parallel), 1, 100);
     pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parallelInstances: safe } } : n))
@@ -1503,7 +1503,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays, nodes.map(n => n.id).join(',')]);
+  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -2981,7 +2981,7 @@ export default function App() {
               <div key={tmpl.id} style={{ marginBottom: 8 }}>
                 <input
                   value={tmpl.name}
-                  onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x))}
+                  onChange={(e) => { pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                 />
@@ -2992,7 +2992,7 @@ export default function App() {
                   value={tmpl.estimatedHours}
                   onChange={(e) => {
                     const v = e.target.value;
-                    setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: v === '' ? 0 : Number(v) } : x));
+                    pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: v === '' ? 0 : Number(v) } : x));
                   }}
                   onMouseDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
@@ -3006,7 +3006,7 @@ export default function App() {
                   min="1"
                   step="1"
                   value={tmpl.parallelInstances ?? 1}
-                  onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, parallelInstances: Math.max(1, Number(e.target.value) || 1) } : x))}
+                  onChange={(e) => { pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, parallelInstances: Math.max(1, Number(e.target.value) || 1) } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 50, marginLeft: 4 }}
@@ -3016,7 +3016,7 @@ export default function App() {
               </div>
             ))}
             <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances (CCB approval simulation only): allows this task to run even when the assignee is busy, up to the max count.</p>
-            <button onClick={() => setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }])}>+ Template</button>
+            <button onClick={() => { pushHistory(); setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }]); }}>+ Template</button>
 
             <h2 style={{ marginTop: 32 }}>Groups</h2>
             <p style={{ fontSize: 13, color: '#555', marginBottom: 12 }}>
@@ -3090,14 +3090,14 @@ export default function App() {
                   );
                 })}
                 <button
-                  onClick={() => setGroups((gs) => gs.filter((x) => x.id !== g.id))}
+                  onClick={() => { pushHistory(); setGroups((gs) => gs.filter((x) => x.id !== g.id)); }}
                   style={{ marginTop: 8, background: '#dc2626', color: 'white', fontSize: 12 }}
                 >
                   Delete Group
                 </button>
               </div>
             ))}
-            <button onClick={() => setGroups((gs) => [...gs, { id: `grp-${Date.now()}`, name: 'New Group', templateIds: [], members: [] }])}>+ Group</button>
+            <button onClick={() => { pushHistory(); setGroups((gs) => [...gs, { id: `grp-${Date.now()}`, name: 'New Group', templateIds: [], members: [] }]); }}>+ Group</button>
           </div>
         )}
 
@@ -3108,12 +3108,12 @@ export default function App() {
               <div key={p.id} style={{ marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <input
                   value={p.name}
-                  onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, name: e.target.value } : x))}
+                  onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, name: e.target.value } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 120 }}
                 />
-                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={p.departmentId} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x))}>
+                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={p.departmentId} onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x)); }}>
                   {departments.map((d) => <option key={d.id} value={d.id}>Dept {d.number}</option>)}
                 </select>
                 <input
@@ -3121,18 +3121,18 @@ export default function App() {
                   min="0"
                   max="100"
                   value={(p.defaultAllocation * 100).toFixed(0)}
-                  onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, defaultAllocation: Number(e.target.value) / 100 } : x))}
+                  onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, defaultAllocation: Number(e.target.value) / 100 } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 60 }}
                 />
                 <span>% alloc</span>
-                <input type="date" value={p.startDate || ''} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, startDate: e.target.value } : x))} />
+                <input type="date" value={p.startDate || ''} onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, startDate: e.target.value } : x)); }} />
                 <span>start</span>
                 <button onClick={() => openDelete('person', p.id)} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
               </div>
             ))}
-            <button onClick={() => setPeople((ps) => [...ps, { id: `p-${Date.now()}`, name: 'New', departmentId: departments[0]?.id || '', defaultAllocation: 1, startDate: todayStr() }])}>+ Person</button>
+            <button onClick={() => { pushHistory(); setPeople((ps) => [...ps, { id: `p-${Date.now()}`, name: 'New', departmentId: departments[0]?.id || '', defaultAllocation: 1, startDate: todayStr() }]); }}>+ Person</button>
           </div>
         )}
 
@@ -3143,7 +3143,7 @@ export default function App() {
               <div key={d.id} style={{ marginBottom: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
                 <input
                   value={d.number}
-                  onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, number: e.target.value } : x))}
+                  onChange={(e) => { pushHistory(); setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, number: e.target.value } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
@@ -3152,7 +3152,7 @@ export default function App() {
                 <input
                   type="number"
                   value={d.rate}
-                  onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, rate: Number(e.target.value) } : x))}
+                  onChange={(e) => { pushHistory(); setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, rate: Number(e.target.value) } : x)); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
@@ -3160,7 +3160,7 @@ export default function App() {
                 /h
               </div>
             ))}
-            <button onClick={() => setDepartments((ds) => [...ds, { id: `d-${Date.now()}`, number: '999', rate: 75 }])}>+ Department</button>
+            <button onClick={() => { pushHistory(); setDepartments((ds) => [...ds, { id: `d-${Date.now()}`, number: '999', rate: 75 }]); }}>+ Department</button>
           </div>
         )}
 
@@ -3176,10 +3176,10 @@ export default function App() {
                   onChange={(e) => setCustomHolidays((hs) => hs.map((x, j) => j === i ? e.target.value : x))}
                   style={{ width: 160 }}
                 />
-                <button onClick={() => setCustomHolidays((hs) => hs.filter((_, j) => j !== i))} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
+                <button onClick={() => { pushHistory(); setCustomHolidays((hs) => hs.filter((_, j) => j !== i)); }} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
               </div>
             ))}
-            <button onClick={() => setCustomHolidays((hs) => [...hs, todayStr()])}>+ Holiday</button>
+            <button onClick={() => { pushHistory(); setCustomHolidays((hs) => [...hs, todayStr()]); }}>+ Holiday</button>
           </div>
         )}
 
