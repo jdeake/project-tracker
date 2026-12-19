@@ -1297,6 +1297,8 @@ export default function App() {
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
         let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
+        // For completed tasks, prefer their startDate so they don't pile up on today
+        const completedStartDate = pctComplete >= 100 && node.data.startDate ? node.data.startDate : null;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -1368,7 +1370,10 @@ export default function App() {
             cursor = addWorking(cursor, 1);
             continue;
           }
-          if (!start) start = cursor;
+          if (!start) {
+          // Completed tasks without a startDate should not pile up on today
+          start = completedStartDate || (pctComplete >= 100 ? '' : cursor);
+        }
           const use = Math.min(hoursLeft, effectiveRemain);
           const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
