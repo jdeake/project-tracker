@@ -76,6 +76,7 @@ type TaskData = {
   personId?: string;
   estimatedHours?: number;
   percentComplete?: number;
+  completedDate?: string; // YYYY-MM-DD when task reached 100%
   templateId?: string;
   notes?: string;
   allocation?: number; // 0-1, overrides person's default for this task
@@ -201,13 +202,14 @@ function isNonWorkingDay(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDA
 }
 
 function addWorkingDays(dateStr: string, days: number, holidays: Set<string> = DEFAULT_HOLIDAYS): string {
-  if (days <= 0) return dateStr;
+  if (days === 0) return dateStr;
   let d = parseDateUTC(dateStr);
-  let added = 0;
-  while (added < days) {
-    d.setUTCDate(d.getUTCDate() + 1);
+  const step = days > 0 ? 1 : -1;
+  let remaining = Math.abs(days);
+  while (remaining > 0) {
+    d.setUTCDate(d.getUTCDate() + step);
     const ds = d.toISOString().slice(0, 10);
-    if (!isNonWorkingDay(ds, holidays)) added++;
+    if (!isNonWorkingDay(ds, holidays)) remaining--;
   }
   return d.toISOString().slice(0, 10);
 }
@@ -473,6 +475,7 @@ export default function App() {
           source: idMap[ed.source],
           target: idMap[ed.target],
         }));
+        pushHistory();
         setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), ...newNodes]);
         setEdges((eds) => [...eds, ...newEdges]);
         if (newNodes.length) setSelectedId(newNodes[0].id);
@@ -533,13 +536,12 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
 
-  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, hours: number): number => {
-    if (!person || !rate || !hours) return 0;
+  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, totalHours: number): number => {
+    if (!person || !Number.isFinite(rate) || !Number.isFinite(totalHours) || totalHours <= 0) return 0;
     const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
       ? taskNode.data.allocation
       : (person.defaultAllocation ?? 1);
-    const instances = taskNode?.data.instances ?? 1;
-    return rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
+    return rate * totalHours * alloc;
   };
 
   const getLiveHours = useCallback((node: Node<TaskData>): number => {
@@ -608,6 +610,10 @@ export default function App() {
     reader.onload = (ev) => {
       try {
         const data = JSON.parse(ev.target?.result as string);
+        if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) {
+          alert('Invalid file format.');
+          return;
+        }
         if (data.nodes && data.edges) {
           setNodes(data.nodes);
           setEdges(data.edges);
@@ -653,7 +659,7 @@ export default function App() {
       return true;
     }
     return false;
-  }, [nodes]);
+  }, [nodes, linkMode]);
 
   const onConnect = useCallback(
     (params: Connection) => {
@@ -678,7 +684,7 @@ export default function App() {
         )
       );
     },
-    [setEdges, pushHistory, canLink]
+    [setEdges, pushHistory, canLink, linkMode]
   );
 
   const getDescendants = useCallback((nodeId: string): string[] => {
@@ -942,7 +948,7 @@ export default function App() {
       taskNodes.forEach((t) => {
         const pid = t.data.personId;
         if (pid) {
-          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
+          const hrs = getLiveHours(t) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
           personHours[pid] = (personHours[pid] || 0) + hrs;
         }
       });
@@ -1021,7 +1027,7 @@ export default function App() {
 
       const chosen = sorted[0].personId;
       newAssignments[t.id] = chosen;
-      const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
+      const hrs = getLiveHours(t) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
       personHours[chosen] = (personHours[chosen] || 0) + hrs;
     }
 
@@ -1046,9 +1052,26 @@ export default function App() {
   };
 
   const setPercent = (nodeId: string, pct: number) => {
+    const safePct = clamp(pct, 0, 100);
     pushHistory();
     setNodes((nds) =>
-      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, percentComplete: pct } } : n))
+      nds.map((n) => {
+        if (n.id !== nodeId) return n;
+        const wasComplete = (n.data.percentComplete ?? 0) >= 100;
+        const isComplete = safePct >= 100;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            percentComplete: safePct,
+            completedDate: isComplete && !wasComplete
+              ? todayStr()
+              : !isComplete
+                ? undefined
+                : n.data.completedDate,
+          },
+        };
+      })
     );
   };
 
@@ -1294,15 +1317,42 @@ export default function App() {
         const tmpl = templates.find((t) => t.id === node.data.templateId);
         const parallel = Math.max(1, tmpl?.parallelInstances ?? node.data.parallelInstances ?? 1);
         const isParallel = parallel > 1;
-        const pctComplete = node.data.percentComplete ?? 0;
-        // 100% complete: consume no capacity; schedule reflows around it
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
-        // For completed tasks, prefer their startDate so they don't pile up on today
-        const completedStartDate = pctComplete >= 100 && node.data.startDate ? node.data.startDate : null;
+        const pctComplete = clamp(node.data.percentComplete ?? 0, 0, 100);
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
+
+        // Completed tasks: exit early with their completion date
+        if (pctComplete >= 100) {
+          const completedDate = node.data.completedDate || '';
+          finishMap[node.id] = {
+            date: completedDate || todayStr(),
+            offsetHours: dailyCap,
+            dayCapacity: dailyCap,
+            fraction: 1,
+          };
+          const liveName = getLiveLabel(node);
+          const displayLabel = node.data.subtitle
+            ? `${liveName} [${node.data.subtitle}]`
+            : liveName;
+          result.push({
+            id: node.id,
+            label: displayLabel,
+            workPackage: getWorkPackageName(node.id),
+            personId,
+            start: completedDate,
+            finish: completedDate,
+            hours: baseHours * instances * durMult,
+            pct: 100,
+            daySlices: [],
+          });
+          done.add(node.id);
+          scheduledAny = true;
+          break;
+        }
+
+        let hoursLeft = baseHours * instances * durMult;
 
         // Latest predecessor finish wins (date + fraction of that day)
         let latestPredDate = cursor;
@@ -1370,10 +1420,7 @@ export default function App() {
             cursor = addWorking(cursor, 1);
             continue;
           }
-          if (!start) {
-          // Completed tasks without a startDate should not pile up on today
-          start = completedStartDate || (pctComplete >= 100 ? '' : cursor);
-        }
+          if (!start) start = cursor;
           const use = Math.min(hoursLeft, effectiveRemain);
           const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
@@ -1551,18 +1598,21 @@ export default function App() {
       }
       if (filterTask.length > 0 && !filterTask.includes(t.id)) return false;
       if (swimMode === 'daily') {
-        if (t.start <= today && today <= t.finish) return true;
-        // Also show if any day slice falls on today
+        // Completed tasks only show on their completion date
+        if (t.pct >= 100) {
+          return t.finish === today;
+        }
+        if (t.start && t.start <= today && today <= t.finish) return true;
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
       if (swimMode === 'weekly') {
         const base = addWorking(today, dayOffset);
         const work: string[] = [];
-        let d = new Date(base + 'T00:00:00');
+        let d = parseDateUTC(base);
         while (work.length < 6) {
           const ds = d.toISOString().slice(0, 10);
           if (!isNonWorking(ds)) work.push(ds);
-          d.setDate(d.getDate() + 1);
+          d.setUTCDate(d.getUTCDate() + 1);
         }
         if (work.some((d) => t.start <= d && d <= t.finish)) return true;
         return !!(t.daySlices && t.daySlices.some((sl) => work.includes(sl.date)));
@@ -1657,11 +1707,11 @@ export default function App() {
     if (swimMode === 'weekly') {
       const base = addWorking(today, dayOffset);
       const work: string[] = [];
-      let d = new Date(base + 'T00:00:00');
+      let d = parseDateUTC(base);
       while (work.length < 6) {
         const ds = d.toISOString().slice(0, 10);
         if (!isNonWorking(ds)) work.push(ds);
-        d.setDate(d.getDate() + 1);
+        d.setUTCDate(d.getUTCDate() + 1);
       }
       const start = work[0] || base;
       const end = work[work.length - 1] || addWorking(start, 5);
@@ -1936,6 +1986,29 @@ export default function App() {
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
+                    {(selectedNode.data.percentComplete ?? 0) >= 100 && (
+                      <>
+                        <label>Completed Date</label>
+                        <input
+                          type="date"
+                          value={selectedNode.data.completedDate || ''}
+                          onChange={(e) => {
+                            const completedDate = e.target.value || undefined;
+                            pushHistory();
+                            setNodes((nds) =>
+                              nds.map((n) =>
+                                n.id === selectedId
+                                  ? { ...n, data: { ...n.data, completedDate } }
+                                  : n
+                              )
+                            );
+                          }}
+                          onMouseDown={focusAndStop}
+                          onKeyDown={stopKey}
+                          style={{ width: '100%', margin: '4px 0 12px' }}
+                        />
+                      </>
+                    )}
                     <p style={{ fontSize: 13, margin: '4px 0 12px' }}>
                       Base Hours: {getLiveHours(selectedNode)} (set in Templates)<br />
                       Instances: {selectedNode.data.instances ?? 1}<br />
