@@ -104,6 +104,9 @@ type ScheduledTask = {
   hours: number;
   pct: number;
   daySlices?: DaySlice[];
+  cost?: number;
+  rate?: number;
+  allocation?: number;
 };
 type Baseline = {
   id: string;
@@ -572,19 +575,22 @@ export default function App() {
     return '';
   }, [nodes]);
 
-  const clearSaved = () => {
+  const clearSaved = async () => {
     if (window.confirm('Clear all saved data and start over?')) {
       localStorage.removeItem(STORAGE_KEY);
+      if ((window as any).electronAPI?.clearData) {
+        try { await (window as any).electronAPI.clearData(); } catch (e) { console.error(e); }
+      }
       window.location.reload();
     }
   };
 
-  const manualSave = () => {
+  const manualSave = async () => {
     const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
-    if ((window as any).electronAPI?.saveData) {
-      (window as any).electronAPI.saveData(data);
-    }
     try {
+      if ((window as any).electronAPI?.saveData) {
+        await (window as any).electronAPI.saveData(data);
+      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       alert('Saved.');
     } catch (e) {
@@ -797,11 +803,11 @@ export default function App() {
       .reduce((sum, t) => {
         const personId = getEffectivePerson(t.id);
         const rate = getRate(personId);
-        const hours = getLiveHours(t);
+        const totalHours = getLiveHours(t) * (t.data.instances ?? 1) * (t.data.durationMultiplier ?? 1);
         const person = people.find((p) => p.id === personId);
-        if (!rate || !hours || !person) return sum;
+        if (!rate || !totalHours || !person) return sum;
         const taskNode = nodes.find((n) => n.id === t.id);
-        return sum + getTaskCost(taskNode, person, rate, hours);
+        return sum + getTaskCost(taskNode, person, rate, totalHours);
       }, 0);
   }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -1248,8 +1254,13 @@ export default function App() {
     let guard = 0;
     while (done.size < taskNodes.length && guard < taskNodes.length * 10) {
       guard++;
-      const ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
-      if (ready.length === 0) break;
+      let ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
+      // Break cycles: if nothing is ready, schedule one remaining task anyway
+      if (ready.length === 0) {
+        const remaining = taskNodes.filter((n) => !done.has(n.id));
+        if (remaining.length === 0) break;
+        ready = [remaining[0]];
+      }
 
       const earliestPossible = (id: string): string => {
         const personId = getEffectivePerson(id);
@@ -1278,35 +1289,21 @@ export default function App() {
 
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
-        const tmplEarly = templates.find((t) => t.id === node.data.templateId);
-        const parallelEarly = Math.max(1, tmplEarly?.parallelInstances ?? node.data.parallelInstances ?? 1);
-        const isParallelEarly = parallelEarly > 1;
-        // Parallel tasks start as early as possible (after predecessors); others scan for capacity
+
+        // Determine earliest possible start before any capacity allocation
         let cursor = todayStr();
-        if (personId && !isParallelEarly) {
-          const personStart = person?.startDate || todayStr();
-          if (personStart > cursor) cursor = personStart;
-          // Scan forward from today looking for a day with remaining capacity
-          let scan = cursor;
-          let found = false;
-          for (let d = 0; d < 365 && !found; d++) {
-            if (!isNonWorking(scan)) {
-              const remain = getRemaining(personId, scan, 8 * Math.max(person?.defaultAllocation ?? 1, 0.1));
-              if (remain > 0.01) { cursor = scan; found = true; break; }
-            }
-            scan = addWorking(scan, 1);
-          }
-          if (!found) cursor = personNext[personId] || todayStr();
-        } else if (personId) {
+        if (personId) {
           const personStart = person?.startDate || todayStr();
           if (personStart > cursor) cursor = personStart;
         }
-
-        // Honor task-level earliest start date if set
         if (node.data.startDate && node.data.startDate > cursor) {
           cursor = node.data.startDate;
         }
-
+        // Predecessor finish
+        for (const pid of mustFinishBefore[node.id]) {
+          const pf = finishMap[pid];
+          if (pf && pf.date > cursor) cursor = pf.date;
+        }
         while (isNonWorking(cursor)) {
           cursor = addWorking(cursor, 1);
         }
@@ -1354,20 +1351,13 @@ export default function App() {
 
         let hoursLeft = baseHours * instances * durMult;
 
-        // Latest predecessor finish wins (date + fraction of that day)
-        let latestPredDate = cursor;
+        // Predecessor fraction for same-day offset (date already applied above)
         let latestPredFraction = 0;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (!pf) continue;
-          if (pf.date > latestPredDate || (pf.date === latestPredDate && pf.fraction > latestPredFraction)) {
-            latestPredDate = pf.date;
+          if (pf && pf.date === cursor && pf.fraction > latestPredFraction) {
             latestPredFraction = pf.fraction;
           }
-        }
-        // Force start no earlier than the latest predecessor
-        if (latestPredDate > cursor) {
-          cursor = latestPredDate;
         }
 
         // Walk forward day by day, consuming only remaining capacity
@@ -1409,7 +1399,7 @@ export default function App() {
               }
             }
           }
-          if (cursor === latestPredDate && latestPredFraction > 0) {
+          if (latestPredFraction > 0) {
             const predFinishHours = latestPredFraction * dailyCap;
             if (predFinishHours > effectiveOffset) {
               effectiveOffset = predFinishHours;
@@ -1550,8 +1540,8 @@ export default function App() {
           label: displayLabel,
           workPackage: getWorkPackageName(node.id),
           personId,
-          start: todayStr(),
-          finish: todayStr(),
+          start: '',
+          finish: '',
           hours: getLiveHours(node) * (node.data.instances ?? 1) * (node.data.durationMultiplier ?? 1),
           pct: node.data.percentComplete ?? 0,
         });
@@ -1564,11 +1554,19 @@ export default function App() {
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
     pushHistory();
+    const tasksWithCost = scheduledTasks.map((t) => {
+      const node = nodes.find((n) => n.id === t.id);
+      const person = people.find((p) => p.id === t.personId);
+      const rate = getRate(t.personId);
+      const alloc = node?.data.allocation ?? person?.defaultAllocation ?? 1;
+      const cost = getTaskCost(node, person, rate, t.hours);
+      return { ...t, cost, rate, allocation: alloc };
+    });
     const newBaseline: Baseline = {
       id: `bl-${Date.now()}`,
       name,
       date: nowDateTime(),
-      tasks: JSON.parse(JSON.stringify(scheduledTasks)),
+      tasks: JSON.parse(JSON.stringify(tasksWithCost)),
     };
     setBaselines((bs) => [...bs, newBaseline]);
     setBaselineModal(false);
@@ -1726,8 +1724,14 @@ export default function App() {
       const end = addWorking(t, 21);
       return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
     }
-    const min = all.reduce((m, t) => (t.start < m ? t.start : m), all[0].start);
-    let max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
+    const dated = all.filter((t) => t.start && t.finish);
+    if (dated.length === 0) {
+      const t = today;
+      const end = addWorking(t, 21);
+      return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
+    }
+    const min = dated.reduce((m, t) => (t.start < m ? t.start : m), dated[0].start);
+    let max = dated.reduce((m, t) => (t.finish > m ? t.finish : m), dated[0].finish);
     max = addWorking(max, 1); // one extra day
     const total = Math.max(daysBetween(min, max), 1);
     const allDays = getDaysInRange(min, max);
