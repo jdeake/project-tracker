@@ -357,6 +357,7 @@ export default function App() {
         templates: JSON.parse(JSON.stringify(templates)),
         groups: JSON.parse(JSON.stringify(groups)),
         baselines: JSON.parse(JSON.stringify(baselines)),
+        customHolidays: [...customHolidays],
       };
       return [...h, snap].slice(-30);
     });
@@ -373,6 +374,7 @@ export default function App() {
     setTemplates(prev.templates);
     setGroups(prev.groups || []);
     setBaselines(prev.baselines);
+    if (prev.customHolidays) setCustomHolidays(prev.customHolidays);
     setSelectedId(null);
     setSelectedEdgeId(null);
   }, [history, setNodes, setEdges]);
@@ -527,6 +529,15 @@ export default function App() {
     load();
     return () => { cancelled = true; };
   }, []);
+
+  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, hours: number): number => {
+    if (!person || !rate || !hours) return 0;
+    const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
+      ? taskNode.data.allocation
+      : (person.defaultAllocation ?? 1);
+    const instances = taskNode?.data.instances ?? 1;
+    return rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
+  };
 
   const getLiveHours = useCallback((node: Node<TaskData>): number => {
     if (node.data.templateId) {
@@ -781,11 +792,7 @@ export default function App() {
         const person = people.find((p) => p.id === personId);
         if (!rate || !hours || !person) return sum;
         const taskNode = nodes.find((n) => n.id === t.id);
-        const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
-          ? taskNode.data.allocation
-          : (person.defaultAllocation ?? 1);
-        const instances = taskNode?.data.instances ?? 1;
-        return sum + rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
+        return sum + getTaskCost(taskNode, person, rate, hours);
       }, 0);
   }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -1703,13 +1710,16 @@ export default function App() {
     });
     const longest: Record<string, number> = {};
     const via: Record<string, string | null> = {};
-    const visit = (id: string): number => {
+    const visit = (id: string, visiting = new Set<string>()): number => {
       if (longest[id] != null) return longest[id];
+      if (visiting.has(id)) return 0;
+      const next = new Set(visiting);
+      next.add(id);
       let best = 0;
       let bestPred: string | null = null;
       for (const p of preds[id] || []) {
         if (!visible.has(p)) continue;
-        const d = visit(p);
+        const d = visit(p, next);
         if (d > best) { best = d; bestPred = p; }
       }
       longest[id] = best + duration[id];
@@ -2709,8 +2719,8 @@ export default function App() {
                   filteredListTasks.forEach((t) => {
                     const person = people.find((p) => p.id === t.personId);
                     const rate = getRate(t.personId);
-                    const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
                     const node = nodes.find((n) => n.id === t.id);
+                    const cost = getTaskCost(node, person, rate, t.hours);
                     let blockName = '';
                     let cur = node;
                     while (cur && cur.parentNode) {
@@ -2778,8 +2788,8 @@ export default function App() {
                   {filteredListTasks.map((t) => {
                     const person = people.find((p) => p.id === t.personId);
                     const rate = getRate(t.personId);
-                    const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
                     const node = nodes.find((n) => n.id === t.id);
+                    const cost = getTaskCost(node, person, rate, t.hours);
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid #eee' }}>
                         <td style={{ padding: 6 }}>{t.label}</td>
@@ -2888,11 +2898,12 @@ export default function App() {
                     {filteredListTasks.map((t) => {
                       const person = people.find((p) => p.id === t.personId);
                       const rate = getRate(t.personId);
-                      const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
+                      const node = nodes.find((n) => n.id === t.id);
+                      const cost = getTaskCost(node, person, rate, t.hours);
                       const aTask = blA?.tasks.find((bt) => bt.id === t.id);
                       const bTask = blB?.tasks.find((bt) => bt.id === t.id);
-                      const aCost = aTask ? rate * aTask.hours * (person?.defaultAllocation ?? 1) : 0;
-                      const bCost = bTask ? rate * bTask.hours * (person?.defaultAllocation ?? 1) : 0;
+                      const aCost = aTask ? getTaskCost(node, person, rate, aTask.hours) : 0;
+                      const bCost = bTask ? getTaskCost(node, person, rate, bTask.hours) : 0;
                       const finishDelta = aTask && bTask ? daysBetween(aTask.finish, bTask.finish) : 0;
                       const costDelta = bCost - aCost;
                       return (
