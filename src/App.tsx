@@ -182,6 +182,10 @@ function isHoliday(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDAYS): b
   return holidays.has(dateStr);
 }
 
+function clamp(n: number, min: number, max: number): number {
+  if (!Number.isFinite(n)) return min;
+  return Math.min(max, Math.max(min, n));
+}
 function parseDateUTC(dateStr: string): Date {
   const [y, m, d] = dateStr.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d));
