@@ -1393,8 +1393,8 @@ export default function App() {
           // On the latest predecessor's finish day, do not start before its finish fraction of the day
           let effectiveRemain = remain;
           let effectiveOffset = isParallel ? 0 : (dailyCap - remain);
-          // Safeguard: if capacity has already been used on this day, force offset
-          if (personId) {
+          // Safeguard: if capacity has already been used on this day, force offset (non-parallel only)
+          if (personId && !isParallel) {
             const k = getDayKey(personId, cursor);
             if (dayCapacity[k] !== undefined && dayCapacity[k] < dailyCap) {
               const used = dailyCap - dayCapacity[k];
@@ -1404,7 +1404,7 @@ export default function App() {
               }
             }
           }
-          if (latestPredFraction > 0) {
+          if (!isParallel && latestPredFraction > 0) {
             const predFinishHours = latestPredFraction * dailyCap;
             if (predFinishHours > effectiveOffset) {
               effectiveOffset = predFinishHours;
