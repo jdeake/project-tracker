@@ -1325,9 +1325,29 @@ export default function App() {
 
         // Completed tasks: exit early with their completion date
         if (pctComplete >= 100) {
-          const completedDate = node.data.completedDate || '';
+          let displayDate = node.data.completedDate || '';
+          if (!displayDate) {
+            // No completedDate: find earliest possible finish based on predecessors
+            let earliestPred = '';
+            for (const pid of mustFinishBefore[node.id]) {
+              const pf = finishMap[pid];
+              if (pf && pf.date && (!earliestPred || pf.date > earliestPred)) {
+                earliestPred = pf.date;
+              }
+            }
+            if (earliestPred) {
+              displayDate = earliestPred;
+            } else if (node.data.startDate) {
+              displayDate = node.data.startDate;
+            } else {
+              // Fallback: yesterday
+              const y = new Date();
+              y.setDate(y.getDate() - 1);
+              displayDate = y.toISOString().slice(0, 10);
+            }
+          }
           finishMap[node.id] = {
-            date: completedDate || todayStr(),
+            date: displayDate,
             offsetHours: dailyCap,
             dayCapacity: dailyCap,
             fraction: 1,
@@ -1341,8 +1361,8 @@ export default function App() {
             label: displayLabel,
             workPackage: getWorkPackageName(node.id),
             personId,
-            start: completedDate,
-            finish: completedDate,
+            start: displayDate,
+            finish: displayDate,
             hours: baseHours * instances * durMult,
             pct: 100,
             daySlices: [],
@@ -2585,11 +2605,11 @@ export default function App() {
                                   zIndex: 2,
                                 }}
                               >
-                                <span style={{ lineHeight: largeBars ? '1.2' : 'normal' }}>
+                                <span style={{ lineHeight: largeBars ? '1.2' : 'normal', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}>
                                   {largeBars ? (
                                     <>
-                                      <div>{t.label}</div>
-                                      <div style={{ fontSize: 9, opacity: 0.9 }}>
+                                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.label}</div>
+                                      <div style={{ fontSize: 9, opacity: 0.9, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                         {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
                                       </div>
                                     </>
