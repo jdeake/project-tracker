@@ -1259,7 +1259,10 @@ export default function App() {
       if (ready.length === 0) {
         const remaining = taskNodes.filter((n) => !done.has(n.id));
         if (remaining.length === 0) break;
-        ready = [remaining[0]];
+        // Break cycle: clear predecessor constraints for this task so it can be scheduled
+        const toSchedule = remaining[0];
+        mustFinishBefore[toSchedule.id] = new Set();
+        ready = [toSchedule];
       }
 
       const earliestPossible = (id: string): string => {
@@ -1364,7 +1367,9 @@ export default function App() {
         let start: string | null = null;
         let finish = cursor;
         const daySlices: DaySlice[] = [];
-        while (hoursLeft > 0.01) {
+        let dayCount = 0;
+        while (hoursLeft > 0.01 && dayCount < 1000) {
+          dayCount++;
           if (isNonWorking(cursor)) {
             cursor = addWorking(cursor, 1);
             continue;
@@ -1445,7 +1450,9 @@ export default function App() {
           while (isNonWorking(cursor2)) cursor2 = addWorking(cursor2, 1);
           let newStart: string | null = null;
           let newFinish = cursor2;
-          while (remainingHours > 0.01) {
+          let dayCount2 = 0;
+          while (remainingHours > 0.01 && dayCount2 < 1000) {
+            dayCount2++;
             if (isNonWorking(cursor2)) { cursor2 = addWorking(cursor2, 1); continue; }
             const remain = personId ? getRemaining(personId, cursor2, dailyCap) : dailyCap;
             if (remain <= 0.01) { cursor2 = addWorking(cursor2, 1); continue; }
