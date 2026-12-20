@@ -33,7 +33,8 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
           <h2>Something went wrong</h2>
           <pre style={{ background: '#fee', padding: 16, borderRadius: 8, overflow: 'auto' }}>
             {this.state.error?.message}
-            {import.meta.env.DEV && this.state.error?.stack ? '\n\n' + this.state.error.stack : ''}
+            {'\n\n'}
+            {this.state.error?.stack}
           </pre>
           <button onClick={() => window.location.reload()}>Reload</button>
         </div>
@@ -76,7 +77,6 @@ type TaskData = {
   personId?: string;
   estimatedHours?: number;
   percentComplete?: number;
-  completedDate?: string; // YYYY-MM-DD when task reached 100%
   templateId?: string;
   notes?: string;
   allocation?: number; // 0-1, overrides person's default for this task
@@ -104,9 +104,6 @@ type ScheduledTask = {
   hours: number;
   pct: number;
   daySlices?: DaySlice[];
-  cost?: number;
-  rate?: number;
-  allocation?: number;
 };
 type Baseline = {
   id: string;
@@ -186,17 +183,9 @@ function isHoliday(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDAYS): b
   return holidays.has(dateStr);
 }
 
-function clamp(n: number, min: number, max: number): number {
-  if (!Number.isFinite(n)) return min;
-  return Math.min(max, Math.max(min, n));
-}
-function parseDateUTC(dateStr: string): Date {
-  const [y, m, d] = dateStr.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
-}
 function isWeekend(dateStr: string): boolean {
-  const d = parseDateUTC(dateStr);
-  const dow = d.getUTCDay();
+  const d = new Date(dateStr + 'T00:00:00');
+  const dow = d.getDay();
   return dow === 0 || dow === 6;
 }
 
@@ -205,14 +194,13 @@ function isNonWorkingDay(dateStr: string, holidays: Set<string> = DEFAULT_HOLIDA
 }
 
 function addWorkingDays(dateStr: string, days: number, holidays: Set<string> = DEFAULT_HOLIDAYS): string {
-  if (days === 0) return dateStr;
-  let d = parseDateUTC(dateStr);
-  const step = days > 0 ? 1 : -1;
-  let remaining = Math.abs(days);
-  while (remaining > 0) {
-    d.setUTCDate(d.getUTCDate() + step);
+  if (days <= 0) return dateStr;
+  let d = new Date(dateStr + 'T00:00:00');
+  let added = 0;
+  while (added < days) {
+    d.setDate(d.getDate() + 1);
     const ds = d.toISOString().slice(0, 10);
-    if (!isNonWorkingDay(ds, holidays)) remaining--;
+    if (!isNonWorkingDay(ds, holidays)) added++;
   }
   return d.toISOString().slice(0, 10);
 }
@@ -231,32 +219,32 @@ function nowDateTime(): string {
 }
 
 function addDays(dateStr: string, days: number): string {
-  const d = parseDateUTC(dateStr);
-  d.setUTCDate(d.getUTCDate() + days);
+  const d = new Date(dateStr + 'T12:00:00');
+  d.setDate(d.getDate() + days);
   return d.toISOString().slice(0, 10);
 }
 
 function daysBetween(a: string, b: string): number {
-  const da = parseDateUTC(a);
-  const db = parseDateUTC(b);
+  const da = new Date(a + 'T00:00:00');
+  const db = new Date(b + 'T00:00:00');
   return Math.round((db.getTime() - da.getTime()) / (1000 * 60 * 60 * 24));
 }
 
 function nextWorkDays(n: number): string[] {
   const days: string[] = [];
-  let d = parseDateUTC(todayStr());
+  let d = new Date();
   while (days.length < n) {
     const ds = d.toISOString().slice(0, 10);
     if (!isNonWorkingDay(ds)) days.push(ds);
-    d.setUTCDate(d.getUTCDate() + 1);
+    d.setDate(d.getDate() + 1);
   }
   return days;
 }
 
 function prevWorkingDay(dateStr: string): string {
-  let d = parseDateUTC(dateStr);
+  let d = new Date(dateStr + 'T00:00:00');
   while (true) {
-    d.setUTCDate(d.getUTCDate() - 1);
+    d.setDate(d.getDate() - 1);
     const ds = d.toISOString().slice(0, 10);
     if (!isNonWorkingDay(ds)) return ds;
   }
@@ -264,11 +252,11 @@ function prevWorkingDay(dateStr: string): string {
 
 function getDaysInRange(start: string, end: string): string[] {
   const days: string[] = [];
-  let d = parseDateUTC(start);
-  const endD = parseDateUTC(end);
+  let d = new Date(start + 'T00:00:00');
+  const endD = new Date(end + 'T00:00:00');
   while (d <= endD) {
     days.push(d.toISOString().slice(0, 10));
-    d.setUTCDate(d.getUTCDate() + 1);
+    d.setDate(d.getDate() + 1);
   }
   return days;
 }
@@ -305,7 +293,7 @@ function focusAndStop(e: React.MouseEvent) {
 }
 
 export default function App() {
-  const saved = useMemo(() => loadSaved(), []);
+  const saved = loadSaved();
   const [nodes, setNodes, onNodesChange] = useNodesState(saved?.nodes || defaultNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(saved?.edges || []);
   const [departments, setDepartments] = useState<Department[]>(saved?.departments || defaultDepartments);
@@ -320,7 +308,6 @@ export default function App() {
   const [staggerTasks, setStaggerTasks] = useState(false);
   const [linkMode, setLinkMode] = useState<'predecessor' | 'priority'>('predecessor');
   const [customHolidays, setCustomHolidays] = useState<string[]>(saved?.customHolidays || []);
-  const [hydrated, setHydrated] = useState(false);
   const allHolidays = useMemo(() => {
     const s = new Set(DEFAULT_HOLIDAYS);
     customHolidays.forEach((h) => { if (h) s.add(h); });
@@ -365,7 +352,6 @@ export default function App() {
         templates: JSON.parse(JSON.stringify(templates)),
         groups: JSON.parse(JSON.stringify(groups)),
         baselines: JSON.parse(JSON.stringify(baselines)),
-        customHolidays: [...customHolidays],
       };
       return [...h, snap].slice(-30);
     });
@@ -382,7 +368,6 @@ export default function App() {
     setTemplates(prev.templates);
     setGroups(prev.groups || []);
     setBaselines(prev.baselines);
-    if (prev.customHolidays) setCustomHolidays(prev.customHolidays);
     setSelectedId(null);
     setSelectedEdgeId(null);
   }, [history, setNodes, setEdges]);
@@ -478,7 +463,6 @@ export default function App() {
           source: idMap[ed.source],
           target: idMap[ed.target],
         }));
-        pushHistory();
         setNodes((nds) => [...nds.map((n) => ({ ...n, selected: false })), ...newNodes]);
         setEdges((eds) => [...eds, ...newEdges]);
         if (newNodes.length) setSelectedId(newNodes[0].id);
@@ -499,7 +483,6 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return;
     const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
@@ -509,15 +492,13 @@ export default function App() {
     } catch (e) {
       console.warn('Could not save to localStorage', e);
     }
-  }, [hydrated, nodes, edges, departments, people, templates, groups, baselines, customHolidays]);
+  }, [nodes, edges, departments, people, templates, groups, baselines]);
 
   useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      try {
-        if ((window as any).electronAPI?.loadData) {
-          const data = await (window as any).electronAPI.loadData();
-          if (!cancelled && data?.nodes) {
+    if ((window as any).electronAPI?.loadData) {
+      (window as any).electronAPI.loadData()
+        .then((data: any) => {
+          if (data?.nodes) {
             setNodes(data.nodes);
             setEdges(data.edges || []);
             setDepartments(data.departments || defaultDepartments);
@@ -528,24 +509,10 @@ export default function App() {
             setBaselines(data.baselines || []);
             setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 100);
           }
-        }
-      } catch (err) {
-        console.error('Load failed', err);
-      } finally {
-        if (!cancelled) setHydrated(true);
-      }
+        })
+        .catch((err: any) => console.error('Load failed', err));
     }
-    load();
-    return () => { cancelled = true; };
   }, []);
-
-  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, totalHours: number): number => {
-    if (!person || !Number.isFinite(rate) || !Number.isFinite(totalHours) || totalHours <= 0) return 0;
-    const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
-      ? taskNode.data.allocation
-      : (person.defaultAllocation ?? 1);
-    return rate * totalHours * alloc;
-  };
 
   const getLiveHours = useCallback((node: Node<TaskData>): number => {
     if (node.data.templateId) {
@@ -575,22 +542,19 @@ export default function App() {
     return '';
   }, [nodes]);
 
-  const clearSaved = async () => {
+  const clearSaved = () => {
     if (window.confirm('Clear all saved data and start over?')) {
       localStorage.removeItem(STORAGE_KEY);
-      if ((window as any).electronAPI?.clearData) {
-        try { await (window as any).electronAPI.clearData(); } catch (e) { console.error(e); }
-      }
       window.location.reload();
     }
   };
 
-  const manualSave = async () => {
+  const manualSave = () => {
     const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
+    if ((window as any).electronAPI?.saveData) {
+      (window as any).electronAPI.saveData(data);
+    }
     try {
-      if ((window as any).electronAPI?.saveData) {
-        await (window as any).electronAPI.saveData(data);
-      }
       localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
       alert('Saved.');
     } catch (e) {
@@ -616,10 +580,6 @@ export default function App() {
     reader.onload = (ev) => {
       try {
         const data = JSON.parse(ev.target?.result as string);
-        if (!data || !Array.isArray(data.nodes) || !Array.isArray(data.edges)) {
-          alert('Invalid file format.');
-          return;
-        }
         if (data.nodes && data.edges) {
           setNodes(data.nodes);
           setEdges(data.edges);
@@ -665,7 +625,7 @@ export default function App() {
       return true;
     }
     return false;
-  }, [nodes, linkMode]);
+  }, [nodes]);
 
   const onConnect = useCallback(
     (params: Connection) => {
@@ -803,11 +763,15 @@ export default function App() {
       .reduce((sum, t) => {
         const personId = getEffectivePerson(t.id);
         const rate = getRate(personId);
-        const totalHours = getLiveHours(t) * (t.data.instances ?? 1) * (t.data.durationMultiplier ?? 1);
+        const hours = getLiveHours(t);
         const person = people.find((p) => p.id === personId);
-        if (!rate || !totalHours || !person) return sum;
+        if (!rate || !hours || !person) return sum;
         const taskNode = nodes.find((n) => n.id === t.id);
-        return sum + getTaskCost(taskNode, person, rate, totalHours);
+        const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
+          ? taskNode.data.allocation
+          : (person.defaultAllocation ?? 1);
+        const instances = taskNode?.data.instances ?? 1;
+        return sum + rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
       }, 0);
   }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -954,7 +918,7 @@ export default function App() {
       taskNodes.forEach((t) => {
         const pid = t.data.personId;
         if (pid) {
-          const hrs = getLiveHours(t) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
+          const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
           personHours[pid] = (personHours[pid] || 0) + hrs;
         }
       });
@@ -1033,7 +997,7 @@ export default function App() {
 
       const chosen = sorted[0].personId;
       newAssignments[t.id] = chosen;
-      const hrs = getLiveHours(t) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
+      const hrs = (t.data.estimatedHours || 0) * (t.data.instances || 1) * (t.data.durationMultiplier ?? 1) * (1 - (t.data.percentComplete || 0) / 100);
       personHours[chosen] = (personHours[chosen] || 0) + hrs;
     }
 
@@ -1058,26 +1022,9 @@ export default function App() {
   };
 
   const setPercent = (nodeId: string, pct: number) => {
-    const safePct = clamp(pct, 0, 100);
     pushHistory();
     setNodes((nds) =>
-      nds.map((n) => {
-        if (n.id !== nodeId) return n;
-        const wasComplete = (n.data.percentComplete ?? 0) >= 100;
-        const isComplete = safePct >= 100;
-        return {
-          ...n,
-          data: {
-            ...n.data,
-            percentComplete: safePct,
-            completedDate: isComplete && !wasComplete
-              ? todayStr()
-              : !isComplete
-                ? undefined
-                : n.data.completedDate,
-          },
-        };
-      })
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, percentComplete: pct } } : n))
     );
   };
 
@@ -1096,21 +1043,20 @@ export default function App() {
   };
 
   const setDurationMultiplier = (nodeId: string, mult: number) => {
-    const safe = clamp(mult, 0.1, 100);
-    pushHistory();
+    const safe = Math.max(0.1, mult || 1);
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, durationMultiplier: safe } } : n))
     );
   };
   const setInstances = (nodeId: string, count: number) => {
-    const safe = clamp(Math.floor(count), 1, 1000);
+    const safe = Math.max(1, Math.floor(count) || 1);
     pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, instances: safe } } : n))
     );
   };
   const setParallelInstances = (nodeId: string, parallel: number) => {
-    const safe = clamp(Math.floor(parallel), 1, 100);
+    const safe = Math.max(1, Math.floor(parallel) || 1);
     pushHistory();
     setNodes((nds) =>
       nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, parallelInstances: safe } } : n))
@@ -1236,10 +1182,6 @@ export default function App() {
       const k = getDayKey(pid, date);
       dayCapacity[k] = (dayCapacity[k] ?? 0) - hours;
     };
-    const release = (pid: string, date: string, hours: number) => {
-      const k = getDayKey(pid, date);
-      dayCapacity[k] = (dayCapacity[k] ?? 0) + hours;
-    };
 
     const result: ScheduledTask[] = [];
     const done = new Set<string>();
@@ -1254,12 +1196,8 @@ export default function App() {
     let guard = 0;
     while (done.size < taskNodes.length && guard < taskNodes.length * 10) {
       guard++;
-      let ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
-      // Break cycles: if nothing is ready, schedule one remaining task anyway
-      if (ready.length === 0) {
-        // No tasks ready - likely a cycle. Stop scheduling.
-        break;
-      }
+      const ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
+      if (ready.length === 0) break;
 
       const earliestPossible = (id: string): string => {
         const personId = getEffectivePerson(id);
@@ -1288,21 +1226,35 @@ export default function App() {
 
         const personId = getEffectivePerson(node.id);
         const person = people.find((p) => p.id === personId);
-
-        // Determine earliest possible start before any capacity allocation
+        const tmplEarly = templates.find((t) => t.id === node.data.templateId);
+        const parallelEarly = Math.max(1, tmplEarly?.parallelInstances ?? node.data.parallelInstances ?? 1);
+        const isParallelEarly = parallelEarly > 1;
+        // Parallel tasks start as early as possible (after predecessors); others scan for capacity
         let cursor = todayStr();
-        if (personId) {
+        if (personId && !isParallelEarly) {
+          const personStart = person?.startDate || todayStr();
+          if (personStart > cursor) cursor = personStart;
+          // Scan forward from today looking for a day with remaining capacity
+          let scan = cursor;
+          let found = false;
+          for (let d = 0; d < 365 && !found; d++) {
+            if (!isNonWorking(scan)) {
+              const remain = getRemaining(personId, scan, 8 * Math.max(person?.defaultAllocation ?? 1, 0.1));
+              if (remain > 0.01) { cursor = scan; found = true; break; }
+            }
+            scan = addWorking(scan, 1);
+          }
+          if (!found) cursor = personNext[personId] || todayStr();
+        } else if (personId) {
           const personStart = person?.startDate || todayStr();
           if (personStart > cursor) cursor = personStart;
         }
+
+        // Honor task-level earliest start date if set
         if (node.data.startDate && node.data.startDate > cursor) {
           cursor = node.data.startDate;
         }
-        // Predecessor finish
-        for (const pid of mustFinishBefore[node.id]) {
-          const pf = finishMap[pid];
-          if (pf && pf.date > cursor) cursor = pf.date;
-        }
+
         while (isNonWorking(cursor)) {
           cursor = addWorking(cursor, 1);
         }
@@ -1313,79 +1265,35 @@ export default function App() {
         const tmpl = templates.find((t) => t.id === node.data.templateId);
         const parallel = Math.max(1, tmpl?.parallelInstances ?? node.data.parallelInstances ?? 1);
         const isParallel = parallel > 1;
-        const pctComplete = clamp(node.data.percentComplete ?? 0, 0, 100);
+        const pctComplete = node.data.percentComplete ?? 0;
+        // 100% complete: consume no capacity; schedule reflows around it
+        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
 
-        // Completed tasks: exit early with their completion date
-        if (pctComplete >= 100) {
-          let displayDate = node.data.completedDate || '';
-          if (!displayDate) {
-            // No completedDate: find earliest possible finish based on predecessors
-            let earliestPred = '';
-            for (const pid of mustFinishBefore[node.id]) {
-              const pf = finishMap[pid];
-              if (pf && pf.date && (!earliestPred || pf.date > earliestPred)) {
-                earliestPred = pf.date;
-              }
-            }
-            if (earliestPred) {
-              displayDate = earliestPred;
-            } else if (node.data.startDate) {
-              displayDate = node.data.startDate;
-            } else {
-              // Fallback: yesterday
-              const y = new Date();
-              y.setDate(y.getDate() - 1);
-              displayDate = y.toISOString().slice(0, 10);
-            }
-          }
-          finishMap[node.id] = {
-            date: displayDate,
-            offsetHours: dailyCap,
-            dayCapacity: dailyCap,
-            fraction: 1,
-          };
-          const liveName = getLiveLabel(node);
-          const displayLabel = node.data.subtitle
-            ? `${liveName} [${node.data.subtitle}]`
-            : liveName;
-          result.push({
-            id: node.id,
-            label: displayLabel,
-            workPackage: getWorkPackageName(node.id),
-            personId,
-            start: displayDate,
-            finish: displayDate,
-            hours: baseHours * instances * durMult,
-            pct: 100,
-            daySlices: [],
-          });
-          done.add(node.id);
-          scheduledAny = true;
-          break;
-        }
-
-        let hoursLeft = baseHours * instances * durMult;
-
-        // Predecessor fraction for same-day offset (date already applied above)
+        // Latest predecessor finish wins (date + fraction of that day)
+        let latestPredDate = cursor;
         let latestPredFraction = 0;
         for (const pid of mustFinishBefore[node.id]) {
           const pf = finishMap[pid];
-          if (pf && pf.date === cursor && pf.fraction > latestPredFraction) {
+          if (!pf) continue;
+          if (pf.date > latestPredDate || (pf.date === latestPredDate && pf.fraction > latestPredFraction)) {
+            latestPredDate = pf.date;
             latestPredFraction = pf.fraction;
           }
+        }
+        // Force start no earlier than the latest predecessor
+        if (latestPredDate > cursor) {
+          cursor = latestPredDate;
         }
 
         // Walk forward day by day, consuming only remaining capacity
         let start: string | null = null;
         let finish = cursor;
         const daySlices: DaySlice[] = [];
-        let dayCount = 0;
-        while (hoursLeft > 0.01 && dayCount < 1000) {
-          dayCount++;
+        while (hoursLeft > 0.01) {
           if (isNonWorking(cursor)) {
             cursor = addWorking(cursor, 1);
             continue;
@@ -1409,8 +1317,8 @@ export default function App() {
           // On the latest predecessor's finish day, do not start before its finish fraction of the day
           let effectiveRemain = remain;
           let effectiveOffset = isParallel ? 0 : (dailyCap - remain);
-          // Safeguard: if capacity has already been used on this day, force offset (non-parallel only)
-          if (personId && !isParallel) {
+          // Safeguard: if capacity has already been used on this day, force offset
+          if (personId) {
             const k = getDayKey(personId, cursor);
             if (dayCapacity[k] !== undefined && dayCapacity[k] < dailyCap) {
               const used = dailyCap - dayCapacity[k];
@@ -1420,7 +1328,7 @@ export default function App() {
               }
             }
           }
-          if (!isParallel && latestPredFraction > 0) {
+          if (cursor === latestPredDate && latestPredFraction > 0) {
             const predFinishHours = latestPredFraction * dailyCap;
             if (predFinishHours > effectiveOffset) {
               effectiveOffset = predFinishHours;
@@ -1452,12 +1360,6 @@ export default function App() {
         const pct = node.data.percentComplete ?? 0;
         const today = todayStr();
         if (pct < 100 && start < today) {
-          // Release the first allocation so we don't double-consume
-          if (personId && !isParallel) {
-            for (const sl of daySlices) {
-              release(personId, sl.date, sl.hours);
-            }
-          }
           const remainingFraction = (100 - pct) / 100;
           let remainingHours = (baseHours * instances * (node.data.durationMultiplier ?? 1)) * remainingFraction;
           // Rebuild slices from today forward using remaining hours only
@@ -1466,9 +1368,7 @@ export default function App() {
           while (isNonWorking(cursor2)) cursor2 = addWorking(cursor2, 1);
           let newStart: string | null = null;
           let newFinish = cursor2;
-          let dayCount2 = 0;
-          while (remainingHours > 0.01 && dayCount2 < 1000) {
-            dayCount2++;
+          while (remainingHours > 0.01) {
             if (isNonWorking(cursor2)) { cursor2 = addWorking(cursor2, 1); continue; }
             const remain = personId ? getRemaining(personId, cursor2, dailyCap) : dailyCap;
             if (remain <= 0.01) { cursor2 = addWorking(cursor2, 1); continue; }
@@ -1563,8 +1463,8 @@ export default function App() {
           label: displayLabel,
           workPackage: getWorkPackageName(node.id),
           personId,
-          start: '',
-          finish: '',
+          start: todayStr(),
+          finish: todayStr(),
           hours: getLiveHours(node) * (node.data.instances ?? 1) * (node.data.durationMultiplier ?? 1),
           pct: node.data.percentComplete ?? 0,
         });
@@ -1572,68 +1472,21 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
+  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays, nodes.map(n => n.id).join(',')]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
     pushHistory();
-    const tasksWithCost = scheduledTasks.map((t) => {
-      const node = nodes.find((n) => n.id === t.id);
-      const person = people.find((p) => p.id === t.personId);
-      const rate = getRate(t.personId);
-      const alloc = node?.data.allocation ?? person?.defaultAllocation ?? 1;
-      const cost = getTaskCost(node, person, rate, t.hours);
-      return { ...t, cost, rate, allocation: alloc };
-    });
     const newBaseline: Baseline = {
       id: `bl-${Date.now()}`,
       name,
       date: nowDateTime(),
-      tasks: JSON.parse(JSON.stringify(tasksWithCost)),
+      tasks: JSON.parse(JSON.stringify(scheduledTasks)),
     };
     setBaselines((bs) => [...bs, newBaseline]);
     setBaselineModal(false);
     setBaselineName('');
   };
-
-  const predecessorCycles = useMemo(() => {
-    const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
-    const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
-    const mustFinishBefore: Record<string, Set<string>> = {};
-    taskNodes.forEach((t) => { mustFinishBefore[t.id] = new Set(); });
-    const getTasksInside = (nodeId: string): string[] => {
-      const direct = nodes.filter((n) => n.parentNode === nodeId);
-      const tasks = direct.filter((n) => n.id.startsWith('task-')).map((n) => n.id);
-      return tasks.concat(direct.flatMap((c) => getTasksInside(c.id)));
-    };
-    for (const edge of predEdges) {
-      const predTasks = edge.source.startsWith('task-') ? [edge.source] : getTasksInside(edge.source);
-      const succTasks = edge.target.startsWith('task-') ? [edge.target] : getTasksInside(edge.target);
-      for (const succ of succTasks) {
-        for (const pred of predTasks) {
-          if (succ !== pred) mustFinishBefore[succ].add(pred);
-        }
-      }
-    }
-    const cycleNodes = new Set<string>();
-    const visiting = new Set<string>();
-    const visited = new Set<string>();
-    const detectCycle = (id: string): boolean => {
-      if (visiting.has(id)) { cycleNodes.add(id); return true; }
-      if (visited.has(id)) return false;
-      visiting.add(id);
-      for (const pred of mustFinishBefore[id]) {
-        if (detectCycle(pred)) { cycleNodes.add(id); return true; }
-      }
-      visiting.delete(id);
-      visited.add(id);
-      return false;
-    };
-    for (const t of taskNodes) {
-      if (!visited.has(t.id)) detectCycle(t.id);
-    }
-    return Array.from(cycleNodes);
-  }, [nodes, edges]);
 
   const filteredScheduled = useMemo(() => {
     const today = todayStr();
@@ -1658,21 +1511,18 @@ export default function App() {
       }
       if (filterTask.length > 0 && !filterTask.includes(t.id)) return false;
       if (swimMode === 'daily') {
-        // Completed tasks only show on their completion date
-        if (t.pct >= 100) {
-          return t.finish === today;
-        }
-        if (t.start && t.start <= today && today <= t.finish) return true;
+        if (t.start <= today && today <= t.finish) return true;
+        // Also show if any day slice falls on today
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
       if (swimMode === 'weekly') {
         const base = addWorking(today, dayOffset);
         const work: string[] = [];
-        let d = parseDateUTC(base);
+        let d = new Date(base + 'T00:00:00');
         while (work.length < 6) {
           const ds = d.toISOString().slice(0, 10);
           if (!isNonWorking(ds)) work.push(ds);
-          d.setUTCDate(d.getUTCDate() + 1);
+          d.setDate(d.getDate() + 1);
         }
         if (work.some((d) => t.start <= d && d <= t.finish)) return true;
         return !!(t.daySlices && t.daySlices.some((sl) => work.includes(sl.date)));
@@ -1767,11 +1617,11 @@ export default function App() {
     if (swimMode === 'weekly') {
       const base = addWorking(today, dayOffset);
       const work: string[] = [];
-      let d = parseDateUTC(base);
+      let d = new Date(base + 'T00:00:00');
       while (work.length < 6) {
         const ds = d.toISOString().slice(0, 10);
         if (!isNonWorking(ds)) work.push(ds);
-        d.setUTCDate(d.getUTCDate() + 1);
+        d.setDate(d.getDate() + 1);
       }
       const start = work[0] || base;
       const end = work[work.length - 1] || addWorking(start, 5);
@@ -1786,14 +1636,8 @@ export default function App() {
       const end = addWorking(t, 21);
       return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
     }
-    const dated = all.filter((t) => t.start && t.finish);
-    if (dated.length === 0) {
-      const t = today;
-      const end = addWorking(t, 21);
-      return { minDate: t, maxDate: end, totalDays: daysBetween(t, end), dayLabels: [] };
-    }
-    const min = dated.reduce((m, t) => (t.start < m ? t.start : m), dated[0].start);
-    let max = dated.reduce((m, t) => (t.finish > m ? t.finish : m), dated[0].finish);
+    const min = all.reduce((m, t) => (t.start < m ? t.start : m), all[0].start);
+    let max = all.reduce((m, t) => (t.finish > m ? t.finish : m), all[0].finish);
     max = addWorking(max, 1); // one extra day
     const total = Math.max(daysBetween(min, max), 1);
     const allDays = getDaysInRange(min, max);
@@ -1835,16 +1679,13 @@ export default function App() {
     });
     const longest: Record<string, number> = {};
     const via: Record<string, string | null> = {};
-    const visit = (id: string, visiting = new Set<string>()): number => {
+    const visit = (id: string): number => {
       if (longest[id] != null) return longest[id];
-      if (visiting.has(id)) return 0;
-      const next = new Set(visiting);
-      next.add(id);
       let best = 0;
       let bestPred: string | null = null;
       for (const p of preds[id] || []) {
         if (!visible.has(p)) continue;
-        const d = visit(p, next);
+        const d = visit(p);
         if (d > best) { best = d; bestPred = p; }
       }
       longest[id] = best + duration[id];
@@ -1898,14 +1739,12 @@ export default function App() {
     const aCost = aTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
-      const node = nodes.find((n) => n.id === t.id);
-      return s + getTaskCost(node, person, rate, t.hours);
+      return s + rate * t.hours * (person?.defaultAllocation ?? 1);
     }, 0);
     const bCost = bTasks.reduce((s, t) => {
       const person = people.find((p) => p.id === t.personId);
       const rate = getRate(t.personId);
-      const node = nodes.find((n) => n.id === t.id);
-      return s + getTaskCost(node, person, rate, t.hours);
+      return s + rate * t.hours * (person?.defaultAllocation ?? 1);
     }, 0);
     return {
       aHours,
@@ -1979,11 +1818,6 @@ export default function App() {
               <div style={{ padding: '4px 8px', background: '#f1f5f9', fontSize: 13 }}>
                 Drag from a handle on the first item (Predecessor) to a handle on the second (Successor). Arrow points to Successor. Same type only; tasks same block, blocks same work package. Ctrl+Z to undo. Delete/Backspace to remove selected.
               </div>
-              {predecessorCycles.length > 0 && (
-                <div style={{ padding: '8px 12px', background: '#fee2e2', color: '#991b1b', fontSize: 13, fontWeight: 'bold' }}>
-                  ⚠️ Predecessor cycle detected! Circular dependencies cannot be scheduled. Remove the cycle to continue.
-                </div>
-              )}
               <ReactFlow
                 nodes={displayNodes}
                 edges={edges}
@@ -2057,29 +1891,6 @@ export default function App() {
                       onKeyDown={stopKey}
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
-                    {(selectedNode.data.percentComplete ?? 0) >= 100 && (
-                      <>
-                        <label>Completed Date</label>
-                        <input
-                          type="date"
-                          value={selectedNode.data.completedDate || ''}
-                          onChange={(e) => {
-                            const completedDate = e.target.value || undefined;
-                            pushHistory();
-                            setNodes((nds) =>
-                              nds.map((n) =>
-                                n.id === selectedId
-                                  ? { ...n, data: { ...n.data, completedDate } }
-                                  : n
-                              )
-                            );
-                          }}
-                          onMouseDown={focusAndStop}
-                          onKeyDown={stopKey}
-                          style={{ width: '100%', margin: '4px 0 12px' }}
-                        />
-                      </>
-                    )}
                     <p style={{ fontSize: 13, margin: '4px 0 12px' }}>
                       Base Hours: {getLiveHours(selectedNode)} (set in Templates)<br />
                       Instances: {selectedNode.data.instances ?? 1}<br />
@@ -2645,11 +2456,11 @@ export default function App() {
                                   zIndex: 2,
                                 }}
                               >
-                                <span style={{ lineHeight: largeBars ? '1.2' : 'normal', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'block' }}>
+                                <span style={{ lineHeight: largeBars ? '1.2' : 'normal' }}>
                                   {largeBars ? (
                                     <>
-                                      <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{t.label}</div>
-                                      <div style={{ fontSize: 9, opacity: 0.9, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      <div>{t.label}</div>
+                                      <div style={{ fontSize: 9, opacity: 0.9 }}>
                                         {t.workPackage || ''} · {(() => { const n = nodes.find((x) => x.id === t.id); const b = n ? nodes.find((x) => x.id === n.parentNode) : null; return b?.data.label || ''; })()} · {t.hours}h · {t.pct}%
                                       </div>
                                     </>
@@ -2874,8 +2685,8 @@ export default function App() {
                   filteredListTasks.forEach((t) => {
                     const person = people.find((p) => p.id === t.personId);
                     const rate = getRate(t.personId);
+                    const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
                     const node = nodes.find((n) => n.id === t.id);
-                    const cost = getTaskCost(node, person, rate, t.hours);
                     let blockName = '';
                     let cur = node;
                     while (cur && cur.parentNode) {
@@ -2943,8 +2754,8 @@ export default function App() {
                   {filteredListTasks.map((t) => {
                     const person = people.find((p) => p.id === t.personId);
                     const rate = getRate(t.personId);
+                    const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
                     const node = nodes.find((n) => n.id === t.id);
-                    const cost = getTaskCost(node, person, rate, t.hours);
                     return (
                       <tr key={t.id} style={{ borderBottom: '1px solid #eee' }}>
                         <td style={{ padding: 6 }}>{t.label}</td>
@@ -3053,12 +2864,11 @@ export default function App() {
                     {filteredListTasks.map((t) => {
                       const person = people.find((p) => p.id === t.personId);
                       const rate = getRate(t.personId);
-                      const node = nodes.find((n) => n.id === t.id);
-                      const cost = getTaskCost(node, person, rate, t.hours);
+                      const cost = rate * t.hours * (person?.defaultAllocation ?? 1);
                       const aTask = blA?.tasks.find((bt) => bt.id === t.id);
                       const bTask = blB?.tasks.find((bt) => bt.id === t.id);
-                      const aCost = aTask ? getTaskCost(node, person, rate, aTask.hours) : 0;
-                      const bCost = bTask ? getTaskCost(node, person, rate, bTask.hours) : 0;
+                      const aCost = aTask ? rate * aTask.hours * (person?.defaultAllocation ?? 1) : 0;
+                      const bCost = bTask ? rate * bTask.hours * (person?.defaultAllocation ?? 1) : 0;
                       const finishDelta = aTask && bTask ? daysBetween(aTask.finish, bTask.finish) : 0;
                       const costDelta = bCost - aCost;
                       return (
@@ -3097,7 +2907,10 @@ export default function App() {
                 const person = people.find((p) => p.id === t.personId);
                 const rate = getRate(t.personId);
                 const taskNode = nodes.find((n) => n.id === t.id);
-                return s + getTaskCost(taskNode, person, rate, t.hours);
+                const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
+                  ? taskNode.data.allocation
+                  : (person?.defaultAllocation ?? 1);
+                return s + rate * t.hours * (alloc || 1);
               }, 0);
               return (
                 <p style={{ marginTop: 12 }}>
@@ -3133,7 +2946,7 @@ export default function App() {
               <div key={tmpl.id} style={{ marginBottom: 8 }}>
                 <input
                   value={tmpl.name}
-                  onChange={(e) => { pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x)); }}
+                  onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                 />
@@ -3144,7 +2957,7 @@ export default function App() {
                   value={tmpl.estimatedHours}
                   onChange={(e) => {
                     const v = e.target.value;
-                    pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: v === '' ? 0 : Number(v) } : x));
+                    setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: v === '' ? 0 : Number(v) } : x));
                   }}
                   onMouseDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
@@ -3158,7 +2971,7 @@ export default function App() {
                   min="1"
                   step="1"
                   value={tmpl.parallelInstances ?? 1}
-                  onChange={(e) => { pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, parallelInstances: Math.max(1, Number(e.target.value) || 1) } : x)); }}
+                  onChange={(e) => setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, parallelInstances: Math.max(1, Number(e.target.value) || 1) } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 50, marginLeft: 4 }}
@@ -3168,7 +2981,7 @@ export default function App() {
               </div>
             ))}
             <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances (CCB approval simulation only): allows this task to run even when the assignee is busy, up to the max count.</p>
-            <button onClick={() => { pushHistory(); setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }]); }}>+ Template</button>
+            <button onClick={() => setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }])}>+ Template</button>
 
             <h2 style={{ marginTop: 32 }}>Groups</h2>
             <p style={{ fontSize: 13, color: '#555', marginBottom: 12 }}>
@@ -3242,14 +3055,14 @@ export default function App() {
                   );
                 })}
                 <button
-                  onClick={() => { pushHistory(); setGroups((gs) => gs.filter((x) => x.id !== g.id)); }}
+                  onClick={() => setGroups((gs) => gs.filter((x) => x.id !== g.id))}
                   style={{ marginTop: 8, background: '#dc2626', color: 'white', fontSize: 12 }}
                 >
                   Delete Group
                 </button>
               </div>
             ))}
-            <button onClick={() => { pushHistory(); setGroups((gs) => [...gs, { id: `grp-${Date.now()}`, name: 'New Group', templateIds: [], members: [] }]); }}>+ Group</button>
+            <button onClick={() => setGroups((gs) => [...gs, { id: `grp-${Date.now()}`, name: 'New Group', templateIds: [], members: [] }])}>+ Group</button>
           </div>
         )}
 
@@ -3260,12 +3073,12 @@ export default function App() {
               <div key={p.id} style={{ marginBottom: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <input
                   value={p.name}
-                  onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, name: e.target.value } : x)); }}
+                  onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, name: e.target.value } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 120 }}
                 />
-                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={p.departmentId} onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x)); }}>
+                <select onMouseDown={focusAndStop} onKeyDown={stopKey} onClick={(e) => e.stopPropagation()} value={p.departmentId} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, departmentId: e.target.value } : x))}>
                   {departments.map((d) => <option key={d.id} value={d.id}>Dept {d.number}</option>)}
                 </select>
                 <input
@@ -3273,18 +3086,18 @@ export default function App() {
                   min="0"
                   max="100"
                   value={(p.defaultAllocation * 100).toFixed(0)}
-                  onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, defaultAllocation: Number(e.target.value) / 100 } : x)); }}
+                  onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, defaultAllocation: Number(e.target.value) / 100 } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 60 }}
                 />
                 <span>% alloc</span>
-                <input type="date" value={p.startDate || ''} onChange={(e) => { pushHistory(); setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, startDate: e.target.value } : x)); }} />
+                <input type="date" value={p.startDate || ''} onChange={(e) => setPeople((ps) => ps.map((x) => x.id === p.id ? { ...x, startDate: e.target.value } : x))} />
                 <span>start</span>
                 <button onClick={() => openDelete('person', p.id)} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
               </div>
             ))}
-            <button onClick={() => { pushHistory(); setPeople((ps) => [...ps, { id: `p-${Date.now()}`, name: 'New', departmentId: departments[0]?.id || '', defaultAllocation: 1, startDate: todayStr() }]); }}>+ Person</button>
+            <button onClick={() => setPeople((ps) => [...ps, { id: `p-${Date.now()}`, name: 'New', departmentId: departments[0]?.id || '', defaultAllocation: 1, startDate: todayStr() }])}>+ Person</button>
           </div>
         )}
 
@@ -3295,7 +3108,7 @@ export default function App() {
               <div key={d.id} style={{ marginBottom: 10, display: 'flex', gap: 8, alignItems: 'center' }}>
                 <input
                   value={d.number}
-                  onChange={(e) => { pushHistory(); setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, number: e.target.value } : x)); }}
+                  onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, number: e.target.value } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
@@ -3304,7 +3117,7 @@ export default function App() {
                 <input
                   type="number"
                   value={d.rate}
-                  onChange={(e) => { pushHistory(); setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, rate: Number(e.target.value) } : x)); }}
+                  onChange={(e) => setDepartments((ds) => ds.map((x) => x.id === d.id ? { ...x, rate: Number(e.target.value) } : x))}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: 80 }}
@@ -3312,7 +3125,7 @@ export default function App() {
                 /h
               </div>
             ))}
-            <button onClick={() => { pushHistory(); setDepartments((ds) => [...ds, { id: `d-${Date.now()}`, number: '999', rate: 75 }]); }}>+ Department</button>
+            <button onClick={() => setDepartments((ds) => [...ds, { id: `d-${Date.now()}`, number: '999', rate: 75 }])}>+ Department</button>
           </div>
         )}
 
@@ -3328,10 +3141,10 @@ export default function App() {
                   onChange={(e) => setCustomHolidays((hs) => hs.map((x, j) => j === i ? e.target.value : x))}
                   style={{ width: 160 }}
                 />
-                <button onClick={() => { pushHistory(); setCustomHolidays((hs) => hs.filter((_, j) => j !== i)); }} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
+                <button onClick={() => setCustomHolidays((hs) => hs.filter((_, j) => j !== i))} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Remove</button>
               </div>
             ))}
-            <button onClick={() => { pushHistory(); setCustomHolidays((hs) => [...hs, todayStr()]); }}>+ Holiday</button>
+            <button onClick={() => setCustomHolidays((hs) => [...hs, todayStr()])}>+ Holiday</button>
           </div>
         )}
 
