@@ -1257,12 +1257,8 @@ export default function App() {
       let ready = taskNodes.filter((n) => !done.has(n.id) && isReady(n.id));
       // Break cycles: if nothing is ready, schedule one remaining task anyway
       if (ready.length === 0) {
-        const remaining = taskNodes.filter((n) => !done.has(n.id));
-        if (remaining.length === 0) break;
-        // Break cycle: clear predecessor constraints for this task so it can be scheduled
-        const toSchedule = remaining[0];
-        mustFinishBefore[toSchedule.id] = new Set();
-        ready = [toSchedule];
+        // No tasks ready - likely a cycle. Stop scheduling.
+        break;
       }
 
       const earliestPossible = (id: string): string => {
@@ -1599,6 +1595,45 @@ export default function App() {
     setBaselineModal(false);
     setBaselineName('');
   };
+
+  const predecessorCycles = useMemo(() => {
+    const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
+    const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
+    const mustFinishBefore: Record<string, Set<string>> = {};
+    taskNodes.forEach((t) => { mustFinishBefore[t.id] = new Set(); });
+    const getTasksInside = (nodeId: string): string[] => {
+      const direct = nodes.filter((n) => n.parentNode === nodeId);
+      const tasks = direct.filter((n) => n.id.startsWith('task-')).map((n) => n.id);
+      return tasks.concat(direct.flatMap((c) => getTasksInside(c.id)));
+    };
+    for (const edge of predEdges) {
+      const predTasks = edge.source.startsWith('task-') ? [edge.source] : getTasksInside(edge.source);
+      const succTasks = edge.target.startsWith('task-') ? [edge.target] : getTasksInside(edge.target);
+      for (const succ of succTasks) {
+        for (const pred of predTasks) {
+          if (succ !== pred) mustFinishBefore[succ].add(pred);
+        }
+      }
+    }
+    const cycleNodes = new Set<string>();
+    const visiting = new Set<string>();
+    const visited = new Set<string>();
+    const detectCycle = (id: string): boolean => {
+      if (visiting.has(id)) { cycleNodes.add(id); return true; }
+      if (visited.has(id)) return false;
+      visiting.add(id);
+      for (const pred of mustFinishBefore[id]) {
+        if (detectCycle(pred)) { cycleNodes.add(id); return true; }
+      }
+      visiting.delete(id);
+      visited.add(id);
+      return false;
+    };
+    for (const t of taskNodes) {
+      if (!visited.has(t.id)) detectCycle(t.id);
+    }
+    return Array.from(cycleNodes);
+  }, [nodes, edges]);
 
   const filteredScheduled = useMemo(() => {
     const today = todayStr();
@@ -1944,6 +1979,11 @@ export default function App() {
               <div style={{ padding: '4px 8px', background: '#f1f5f9', fontSize: 13 }}>
                 Drag from a handle on the first item (Predecessor) to a handle on the second (Successor). Arrow points to Successor. Same type only; tasks same block, blocks same work package. Ctrl+Z to undo. Delete/Backspace to remove selected.
               </div>
+              {predecessorCycles.length > 0 && (
+                <div style={{ padding: '8px 12px', background: '#fee2e2', color: '#991b1b', fontSize: 13, fontWeight: 'bold' }}>
+                  ⚠️ Predecessor cycle detected! Circular dependencies cannot be scheduled. Remove the cycle to continue.
+                </div>
+              )}
               <ReactFlow
                 nodes={displayNodes}
                 edges={edges}
