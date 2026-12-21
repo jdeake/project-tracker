@@ -85,6 +85,7 @@ type TaskData = {
   subtitle?: string; // specific label for this instance (e.g. ECN number)
   priorityBoost?: number; // positive = higher priority (scheduled sooner)
   parallelInstances?: number; // max simultaneous instances (multiplies throughput for this task)
+  completedDate?: string; // date when marked 100% (YYYY-MM-DD); used for swimlane history
 };
 type DaySlice = {
   date: string;
@@ -1047,8 +1048,20 @@ export default function App() {
 
   const setPercent = (nodeId: string, pct: number) => {
     pushHistory();
+    const today = todayStr();
     setNodes((nds) =>
-      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, percentComplete: pct } } : n))
+      nds.map((n) => {
+        if (n.id !== nodeId) return n;
+        const wasComplete = (n.data.percentComplete ?? 0) >= 100;
+        const nowComplete = pct >= 100;
+        let completedDate = n.data.completedDate;
+        if (nowComplete && !wasComplete) {
+          completedDate = today;
+        } else if (!nowComplete && wasComplete) {
+          completedDate = undefined;
+        }
+        return { ...n, data: { ...n.data, percentComplete: pct, completedDate } };
+      })
     );
   };
 
@@ -1297,8 +1310,10 @@ export default function App() {
         const pctComplete = node.data.percentComplete ?? 0;
         // 100% complete: consume no capacity; schedule reflows around it
         let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
-        // For completed tasks, prefer their startDate so they don't pile up on today
-        const completedStartDate = pctComplete >= 100 && node.data.startDate ? node.data.startDate : null;
+        // For completed tasks, prefer completedDate, then startDate
+        const completedStartDate = pctComplete >= 100
+          ? (node.data.completedDate || node.data.startDate || null)
+          : null;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
@@ -1511,6 +1526,25 @@ export default function App() {
       }
     }
 
+    // Distribute undated completed tasks backward (max 5 per day), starting yesterday
+    const undatedCompleted = result.filter((t) => {
+      const n = nodes.find((x) => x.id === t.id);
+      return (n?.data.percentComplete ?? 0) >= 100 && !n?.data.completedDate && !n?.data.startDate;
+    });
+    if (undatedCompleted.length > 0) {
+      let cursor = prevWorkingDay(todayStr());
+      let placed = 0;
+      for (const t of undatedCompleted) {
+        if (placed >= 5) {
+          cursor = prevWorkingDay(cursor);
+          placed = 0;
+        }
+        t.start = cursor;
+        t.finish = cursor;
+        placed++;
+      }
+    }
+
     return result;
   }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
 
@@ -1551,8 +1585,14 @@ export default function App() {
       }
       if (filterTask.length > 0 && !filterTask.includes(t.id)) return false;
       if (swimMode === 'daily') {
+        const node = nodes.find((n) => n.id === t.id);
+        const isComplete = (node?.data.percentComplete ?? 0) >= 100;
+        if (isComplete) {
+          // Only show if completion date matches today
+          const cDate = node?.data.completedDate || t.start;
+          return cDate === today;
+        }
         if (t.start <= today && today <= t.finish) return true;
-        // Also show if any day slice falls on today
         return !!(t.daySlices && t.daySlices.some((sl) => sl.date === today));
       }
       if (swimMode === 'weekly') {
@@ -1564,11 +1604,23 @@ export default function App() {
           if (!isNonWorking(ds)) work.push(ds);
           d.setDate(d.getDate() + 1);
         }
+        const node = nodes.find((n) => n.id === t.id);
+        const isComplete = (node?.data.percentComplete ?? 0) >= 100;
+        if (isComplete) {
+          const cDate = node?.data.completedDate || t.start;
+          return work.includes(cDate);
+        }
         if (work.some((d) => t.start <= d && d <= t.finish)) return true;
         return !!(t.daySlices && t.daySlices.some((sl) => work.includes(sl.date)));
       }
       if (swimMode === 'month') {
         const monthEnd = addDays(today, 30);
+        const node = nodes.find((n) => n.id === t.id);
+        const isComplete = (node?.data.percentComplete ?? 0) >= 100;
+        if (isComplete) {
+          const cDate = node?.data.completedDate || t.start;
+          return cDate >= today && cDate <= monthEnd;
+        }
         return t.start <= monthEnd && t.finish >= today;
       }
       return true;
