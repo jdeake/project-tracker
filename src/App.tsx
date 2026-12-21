@@ -2688,13 +2688,14 @@ export default function App() {
             {selectedId && nodes.find((n) => n.id === selectedId) && (
               <div style={{ position: 'sticky', bottom: 0, marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1', zIndex: 10 }} onClick={(e) => e.stopPropagation()}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
-                <p style={{ margin: '0 0 8px', fontSize: 13, color: '#475569' }}>
-                  Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}
-                  {' · '}
-                  Block: {(() => { const n = nodes.find((n) => n.id === selectedId); if (!n) return '—'; const b = nodes.find((x) => x.id === n.parentNode); return b?.data.label || '—'; })()}
-                  {' · '}
-                  Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1) * (n.data.durationMultiplier ?? 1)) : '—'; })()}
-                </p>
+                <div style={{ margin: '0 0 8px', fontSize: 13, color: '#475569', lineHeight: 1.5, wordBreak: 'break-word' }}>
+                  <div>Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}</div>
+                  <div>Block: {(() => { const n = nodes.find((n) => n.id === selectedId); if (!n) return '—'; const b = nodes.find((x) => x.id === n.parentNode); return b?.data.label || '—'; })()}</div>
+                  <div>Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1) * (n.data.durationMultiplier ?? 1)) : '—'; })()}</div>
+                  {(() => { const n = nodes.find((n) => n.id === selectedId); const sub = n?.data.subtitle; return sub ? <div>Subtitle: {sub}</div> : null; })()}
+                  {(() => { const n = nodes.find((n) => n.id === selectedId); const det = n?.data.details; return det ? <div>Details: {det}</div> : null; })()}
+                  {(() => { const n = nodes.find((n) => n.id === selectedId); const notes = n?.data.notes; return notes ? <div>Notes: {notes}</div> : null; })()}
+                </div>
                 <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
                   {(() => {
                     const n = nodes.find((x) => x.id === selectedId);
