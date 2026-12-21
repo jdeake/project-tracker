@@ -350,7 +350,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
   const [lastClickPos, setLastClickPos] = useState<{ x: number; y: number } | null>(null);
-  const flowRef = React.useRef<HTMLDivElement>(null);
+  const flowRef = useRef<HTMLDivElement>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [baselineA, setBaselineA] = useState<string>('');
@@ -908,7 +908,7 @@ export default function App() {
     pushHistory();
     const siblings = nodes.filter((n) => n.parentNode === parentId && n.id.startsWith('task-'));
     const newTasks: Node<TaskData>[] = [];
-    workflow.templateIds.forEach((tid, i) => {
+    workflow.templateIds.forEach((tid) => {
       const tmpl = templates.find((t) => t.id === tid);
       if (!tmpl) return;
       const id = getNextId('task', [...nodes, ...newTasks]);
@@ -3329,7 +3329,6 @@ export default function App() {
                 </div>
                 <div style={{ fontSize: 13, marginBottom: 6 }}>Templates (in order):</div>
                 {wf.templateIds.map((tid, idx) => {
-                  const tmpl = templates.find((t) => t.id === tid);
                   return (
                     <div key={idx} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 4 }}>
                       <span style={{ fontSize: 12, color: '#888', width: 20 }}>{idx + 1}.</span>
