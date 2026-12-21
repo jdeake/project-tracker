@@ -71,6 +71,11 @@ type Group = {
   templateIds: string[];
   members: GroupMember[];
 };
+type TemplateWorkflow = {
+  id: string;
+  name: string;
+  templateIds: string[]; // ordered list of templates to drop
+};
 type TaskData = {
   label: string;
   personId?: string;
@@ -309,6 +314,7 @@ export default function App() {
   const [people, setPeople] = useState<Person[]>(saved?.people || defaultPeople);
   const [templates, setTemplates] = useState<TaskTemplate[]>(saved?.templates || defaultTemplates);
   const [groups, setGroups] = useState<Group[]>(saved?.groups || []);
+  const [templateWorkflows, setTemplateWorkflows] = useState<TemplateWorkflow[]>(saved?.templateWorkflows || []);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments' | 'holidays'>('diagram');
   const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month' | 'blocks' | 'subtitles'>('package');
@@ -343,6 +349,8 @@ export default function App() {
   const [hideComplete, setHideComplete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
+  const [lastClickPos, setLastClickPos] = useState<{ x: number; y: number } | null>(null);
+  const flowRef = React.useRef<HTMLDivElement>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [baselineA, setBaselineA] = useState<string>('');
@@ -366,12 +374,13 @@ export default function App() {
         people: JSON.parse(JSON.stringify(people)),
         templates: JSON.parse(JSON.stringify(templates)),
         groups: JSON.parse(JSON.stringify(groups)),
+        templateWorkflows: JSON.parse(JSON.stringify(templateWorkflows)),
         baselines: JSON.parse(JSON.stringify(baselines)),
         customHolidays: [...customHolidays],
       };
       return [...h, snap].slice(-30);
     });
-  }, [nodes, edges, departments, people, templates, groups, baselines, customHolidays]);
+  }, [nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays]);
 
   const undo = useCallback(() => {
     if (history.length === 0) return;
@@ -383,6 +392,7 @@ export default function App() {
     setPeople(prev.people);
     setTemplates(prev.templates);
     setGroups(prev.groups || []);
+    setTemplateWorkflows(prev.templateWorkflows || []);
     setBaselines(prev.baselines);
     if (prev.customHolidays) setCustomHolidays(prev.customHolidays);
     setSelectedId(null);
@@ -444,7 +454,6 @@ export default function App() {
       if (e.key === 'v' && clipboard) {
         e.preventDefault();
         const idMap: Record<string, string> = {};
-        const offset = 40;
         const root = clipboard.nodes[0];
         const rootKind = root.id.startsWith('phase-') ? 'phase' : root.id.startsWith('block-') ? 'block' : 'task';
         // Determine new parent: selected node if compatible, else keep original
@@ -456,15 +465,20 @@ export default function App() {
             if (rootKind === 'block' && sel.id.startsWith('phase-')) newParent = sel.id;
           }
         }
+        // Use last click position if available, else offset from original
+        const dropPos = lastClickPos || { x: root.position.x + 40, y: root.position.y + 40 };
         const newNodes: Node<TaskData>[] = clipboard.nodes.map((n) => {
           const prefix = n.id.startsWith('phase-') ? 'phase' : n.id.startsWith('block-') ? 'block' : 'task';
           const newId = getNextId(prefix, [...nodes, ...Object.values(idMap).map((id) => ({ id } as Node))]);
           idMap[n.id] = newId;
           const isRoot = n.id === root.id;
+          // Root goes to drop position; children keep relative offset from root
+          const relX = n.position.x - root.position.x;
+          const relY = n.position.y - root.position.y;
           return {
             ...n,
             id: newId,
-            position: { x: n.position.x + offset, y: n.position.y + offset },
+            position: { x: dropPos.x + relX, y: dropPos.y + relY },
             selected: true,
             data: { ...n.data },
             parentNode: isRoot && newParent ? newParent : n.parentNode,
@@ -487,7 +501,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedId, clipboard, nodes, edges, setNodes, setEdges]);
+  }, [selectedId, clipboard, nodes, edges, setNodes, setEdges, lastClickPos]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
@@ -501,7 +515,7 @@ export default function App() {
 
   useEffect(() => {
     if (!hydrated) return;
-    const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
+    const data = { nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
     }
@@ -510,7 +524,7 @@ export default function App() {
     } catch (e) {
       console.warn('Could not save to localStorage', e);
     }
-  }, [hydrated, nodes, edges, departments, people, templates, groups, baselines, customHolidays]);
+  }, [hydrated, nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays]);
 
   useEffect(() => {
     let cancelled = false;
@@ -525,6 +539,7 @@ export default function App() {
             setPeople(data.people || defaultPeople);
             setTemplates(data.templates || defaultTemplates);
             setGroups(data.groups || []);
+            setTemplateWorkflows(data.templateWorkflows || []);
             if (data.customHolidays) setCustomHolidays(data.customHolidays);
             setBaselines(data.baselines || []);
             setTimeout(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }, 100);
@@ -886,6 +901,37 @@ export default function App() {
     };
     setNodes((nds) => nds.concat(newTask));
     setTimeout(() => growToFit(parentId), 50);
+  };
+
+  const addWorkflow = (workflow: TemplateWorkflow, parentId: string) => {
+    if (!parentId || workflow.templateIds.length === 0) return;
+    pushHistory();
+    const siblings = nodes.filter((n) => n.parentNode === parentId && n.id.startsWith('task-'));
+    const newTasks: Node<TaskData>[] = [];
+    workflow.templateIds.forEach((tid, i) => {
+      const tmpl = templates.find((t) => t.id === tid);
+      if (!tmpl) return;
+      const id = getNextId('task', [...nodes, ...newTasks]);
+      const idx = siblings.length + newTasks.length;
+      newTasks.push({
+        id,
+        data: {
+          label: tmpl.name,
+          estimatedHours: tmpl.estimatedHours,
+          percentComplete: 0,
+          templateId: tmpl.id,
+          parallelInstances: tmpl.parallelInstances,
+        },
+        position: { x: 25 + (idx % 2) * 210, y: 45 + Math.floor(idx / 2) * 75 },
+        parentNode: parentId,
+        extent: 'parent',
+        style: { width: 190, background: '#e8f5e9', whiteSpace: 'pre-line' },
+      });
+    });
+    if (newTasks.length > 0) {
+      setNodes((nds) => nds.concat(newTasks));
+      setTimeout(() => growToFit(parentId), 50);
+    }
   };
 
   const assignPerson = (nodeId: string, personId: string | undefined) => {
@@ -1962,6 +2008,7 @@ export default function App() {
               <div style={{ padding: '4px 8px', background: '#f1f5f9', fontSize: 13 }}>
                 Drag from a handle on the first item (Predecessor) to a handle on the second (Successor). Arrow points to Successor. Same type only; tasks same block, blocks same work package. Ctrl+Z to undo. Delete/Backspace to remove selected.
               </div>
+              <div ref={flowRef} style={{ width: '100%', height: '100%' }}>
               <ReactFlow
                 nodes={displayNodes}
                 edges={edges}
@@ -1970,7 +2017,14 @@ export default function App() {
                 onConnect={onConnect}
                 onNodeClick={(_, node) => { setSelectedId(node.id); setSelectedEdgeId(null); }}
                 onEdgeClick={(_, edge) => { setSelectedEdgeId(edge.id); setSelectedId(null); }}
-                onPaneClick={() => { setSelectedId(null); setSelectedEdgeId(null); }}
+                onPaneClick={(e) => {
+                  setSelectedId(null);
+                  setSelectedEdgeId(null);
+                  if (flowRef.current) {
+                    const rect = flowRef.current.getBoundingClientRect();
+                    setLastClickPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                  }
+                }}
                 nodeTypes={nodeTypes}
                 nodesResizable
                 elevateEdgesOnSelect
@@ -1992,6 +2046,7 @@ export default function App() {
                 <Controls />
                 <MiniMap />
               </ReactFlow>
+              </div>
             </div>
             {selectedId && selectedNode && (
               <div style={{ width: 280, borderLeft: '1px solid #ddd', padding: 12, background: '#fafafa', overflow: 'auto' }} onMouseDown={(e) => e.stopPropagation()}>
@@ -2135,6 +2190,16 @@ export default function App() {
                         + {tmpl.name} ({tmpl.estimatedHours}h)
                       </button>
                     ))}
+                    {templateWorkflows.length > 0 && (
+                      <>
+                        <h4 style={{ marginTop: 12 }}>Add Workflow</h4>
+                        {templateWorkflows.map((wf) => (
+                          <button key={wf.id} style={{ display: 'block', width: '100%', margin: '4px 0', textAlign: 'left', background: '#dbeafe' }} onClick={() => addWorkflow(wf, selectedId)}>
+                            + {wf.name} ({wf.templateIds.length} tasks)
+                          </button>
+                        ))}
+                      </>
+                    )}
                   </>
                 )}
                 <button
@@ -3245,6 +3310,50 @@ export default function App() {
             ))}
             <p style={{ fontSize: 12, color: '#888', marginTop: 4 }}>Parallel instances (CCB approval simulation only): allows this task to run even when the assignee is busy, up to the max count.</p>
             <button onClick={() => { pushHistory(); setTemplates((ts) => [...ts, { id: `tmpl-${Date.now()}`, name: 'New', estimatedHours: 8 }]); }}>+ Template</button>
+
+            <h2 style={{ marginTop: 32 }}>Template Workflows</h2>
+            <p style={{ fontSize: 13, color: '#555', marginBottom: 12 }}>
+              A workflow is a reusable set of templates. In the diagram, select a block and click a workflow to drop all its tasks at once.
+            </p>
+            {templateWorkflows.map((wf) => (
+              <div key={wf.id} style={{ border: '1px solid #e2e8f0', borderRadius: 6, padding: 12, marginBottom: 12 }}>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+                  <input
+                    value={wf.name}
+                    onChange={(e) => setTemplateWorkflows((wfs) => wfs.map((x) => x.id === wf.id ? { ...x, name: e.target.value } : x))}
+                    onMouseDown={focusAndStop}
+                    onKeyDown={stopKey}
+                    style={{ fontWeight: 'bold', flex: 1 }}
+                  />
+                  <button onClick={() => setTemplateWorkflows((wfs) => wfs.filter((x) => x.id !== wf.id))} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Delete</button>
+                </div>
+                <div style={{ fontSize: 13, marginBottom: 6 }}>Templates (in order):</div>
+                {wf.templateIds.map((tid, idx) => {
+                  const tmpl = templates.find((t) => t.id === tid);
+                  return (
+                    <div key={idx} style={{ display: 'flex', gap: 4, alignItems: 'center', marginBottom: 4 }}>
+                      <span style={{ fontSize: 12, color: '#888', width: 20 }}>{idx + 1}.</span>
+                      <select
+                        value={tid}
+                        onChange={(e) => setTemplateWorkflows((wfs) => wfs.map((x) => {
+                          if (x.id !== wf.id) return x;
+                          const ids = [...x.templateIds];
+                          ids[idx] = e.target.value;
+                          return { ...x, templateIds: ids };
+                        }))}
+                        style={{ flex: 1 }}
+                      >
+                        <option value="">— select —</option>
+                        {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                      </select>
+                      <button onClick={() => setTemplateWorkflows((wfs) => wfs.map((x) => x.id === wf.id ? { ...x, templateIds: x.templateIds.filter((_, i) => i !== idx) } : x))} style={{ fontSize: 11 }}>×</button>
+                    </div>
+                  );
+                })}
+                <button onClick={() => setTemplateWorkflows((wfs) => wfs.map((x) => x.id === wf.id ? { ...x, templateIds: [...x.templateIds, ''] } : x))} style={{ fontSize: 12, marginTop: 4 }}>+ Add Template</button>
+              </div>
+            ))}
+            <button onClick={() => setTemplateWorkflows((wfs) => [...wfs, { id: `wf-${Date.now()}`, name: 'New Workflow', templateIds: [] }])}>+ Workflow</button>
 
             <h2 style={{ marginTop: 32 }}>Groups</h2>
             <p style={{ fontSize: 13, color: '#555', marginBottom: 12 }}>
