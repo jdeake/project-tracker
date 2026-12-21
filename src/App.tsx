@@ -2014,6 +2014,15 @@ export default function App() {
                       placeholder="ECN222555"
                       style={{ width: '100%', margin: '4px 0 12px' }}
                     />
+                    <label>Details</label>
+                    <input
+                      value={selectedNode.data.details || ''}
+                      onChange={(e) => setDetails(selectedId, e.target.value)}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      placeholder="Additional details"
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
                   </>
                 )}
                 {selectedId.startsWith('task-') && (
@@ -2688,7 +2697,7 @@ export default function App() {
             {selectedId && nodes.find((n) => n.id === selectedId) && (
               <div style={{ position: 'sticky', bottom: 0, marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1', zIndex: 10 }} onClick={(e) => e.stopPropagation()}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
-                <div style={{ margin: '0 0 8px', fontSize: 13, color: '#475569', lineHeight: 1.5, wordBreak: 'break-word' }}>
+                <div style={{ margin: '0 0 8px', fontSize: 13, color: '#475569', lineHeight: 1.5, wordBreak: 'break-word', whiteSpace: 'pre-wrap', overflowWrap: 'break-word' }}>
                   <div>Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}</div>
                   <div>Block: {(() => { const n = nodes.find((n) => n.id === selectedId); if (!n) return '—'; const b = nodes.find((x) => x.id === n.parentNode); return b?.data.label || '—'; })()}</div>
                   <div>Hours: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? (getLiveHours(n) * (n.data.instances ?? 1) * (n.data.durationMultiplier ?? 1)) : '—'; })()}</div>
@@ -2715,21 +2724,21 @@ export default function App() {
                               if (gp?.id.startsWith('phase-')) setFilterPhase(gp.id);
                             }
                           }
-                        }} style={{ fontSize: 11, padding: '4px 8px', background: '#e0f2fe', border: '1px solid #7dd3fc', borderRadius: 4, cursor: 'pointer' }}>
+                        }} style={{ fontSize: 11, padding: '4px 8px', background: '#e0f2fe', border: '1px solid #7dd3fc', borderRadius: 4, cursor: 'pointer', whiteSpace: 'normal', wordBreak: 'break-word', maxWidth: 200 }}>
                           Filter to Package: {pkg}
                         </button>
                       );
                     }
                     if (block) {
                       btns.push(
-                        <button key="block" onClick={() => setFilterBlock([block.id])} style={{ fontSize: 11, padding: '4px 8px', background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer' }}>
+                        <button key="block" onClick={() => setFilterBlock([block.id])} style={{ fontSize: 11, padding: '4px 8px', background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 4, cursor: 'pointer', whiteSpace: 'normal', wordBreak: 'break-word', maxWidth: 200 }}>
                           Filter to Block: {block.data.label}
                         </button>
                       );
                     }
                     if (sub) {
                       btns.push(
-                        <button key="sub" onClick={() => setFilterSubtitle([sub])} style={{ fontSize: 11, padding: '4px 8px', background: '#dcfce7', border: '1px solid #86efac', borderRadius: 4, cursor: 'pointer' }}>
+                        <button key="sub" onClick={() => setFilterSubtitle([sub])} style={{ fontSize: 11, padding: '4px 8px', background: '#dcfce7', border: '1px solid #86efac', borderRadius: 4, cursor: 'pointer', whiteSpace: 'normal', wordBreak: 'break-word', maxWidth: 200 }}>
                           Filter to Subtitle: {sub}
                         </button>
                       );
@@ -2737,7 +2746,7 @@ export default function App() {
                     const det = n.data.details || '';
                     if (det) {
                       btns.push(
-                        <button key="det" onClick={() => setFilterDetails([det])} style={{ fontSize: 11, padding: '4px 8px', background: '#f3e8ff', border: '1px solid #c4b5fd', borderRadius: 4, cursor: 'pointer' }}>
+                        <button key="det" onClick={() => setFilterDetails([det])} style={{ fontSize: 11, padding: '4px 8px', background: '#f3e8ff', border: '1px solid #c4b5fd', borderRadius: 4, cursor: 'pointer', whiteSpace: 'normal', wordBreak: 'break-word', maxWidth: 200 }}>
                           Filter to Details: {det}
                         </button>
                       );
@@ -2954,6 +2963,7 @@ export default function App() {
                     <th style={{ textAlign: 'right', padding: 6 }}>Hours</th>
                     <th style={{ textAlign: 'right', padding: 6 }}>%</th>
                     <th style={{ textAlign: 'right', padding: 6 }}>Alloc %</th>
+                    <th style={{ textAlign: 'left', padding: 6 }}>Details</th>
                     <th style={{ textAlign: 'left', padding: 6 }}>Notes</th>
                     <th style={{ textAlign: 'left', padding: 6 }}>Start</th>
                     <th style={{ textAlign: 'left', padding: 6 }}>Finish</th>
@@ -3006,6 +3016,14 @@ export default function App() {
                             }}
                             placeholder="def"
                             style={{ width: 60, textAlign: 'right' }}
+                          />
+                        </td>
+                        <td style={{ padding: 6, maxWidth: 200 }}>
+                          <input
+                            value={node?.data.details || ''}
+                            onChange={(e) => setDetails(t.id, e.target.value)}
+                            placeholder="details..."
+                            style={{ width: '100%', minWidth: 120 }}
                           />
                         </td>
                         <td style={{ padding: 6, maxWidth: 300 }}>
