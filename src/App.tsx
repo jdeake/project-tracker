@@ -338,6 +338,7 @@ export default function App() {
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
   const [listFilterBlock, setListFilterBlock] = useState<string[]>([]);
   const [listFilterSubtitle, setListFilterSubtitle] = useState<string[]>([]);
+  const [listFilterDetails, setListFilterDetails] = useState<string[]>([]);
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
   const [hideComplete, setHideComplete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1699,6 +1700,11 @@ export default function App() {
           const sub = node?.data.subtitle || '';
           if (!listFilterSubtitle.includes(sub)) return false;
         }
+        if (listFilterDetails.length > 0) {
+          const node = nodes.find((n) => n.id === t.id);
+          const det = node?.data.details || '';
+          if (!listFilterDetails.includes(det)) return false;
+        }
         if (hideComplete) {
           const node = nodes.find((n) => n.id === t.id);
           if ((node?.data.percentComplete ?? 0) >= 100) return false;
@@ -1706,7 +1712,7 @@ export default function App() {
         return true;
       })
       .sort((a, b) => a.start.localeCompare(b.start));
-  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, listFilterSubtitle, hideComplete, nodes]);
+  }, [scheduledTasks, listFilterPerson, listFilterPhase, listFilterBlock, listFilterSubtitle, listFilterDetails, hideComplete, nodes]);
 
   const blA = baselines.find((b) => b.id === baselineA);
   const blB = baselines.find((b) => b.id === baselineB);
@@ -2755,26 +2761,28 @@ export default function App() {
                   })()}
                 </div>
                 <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-end' }}>
-                  <div>
+                  <div style={{ minWidth: 160 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Subtitle</label>
-                    <input
+                    <textarea
                       value={nodes.find((n) => n.id === selectedId)?.data.subtitle || ''}
                       onChange={(e) => setSubtitle(selectedId, e.target.value)}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="ECN222555"
-                      style={{ width: 140 }}
+                      rows={2}
+                      style={{ width: 160, resize: 'vertical', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', fontSize: 13 }}
                     />
                   </div>
-                  <div>
+                  <div style={{ minWidth: 200 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Details</label>
-                    <input
+                    <textarea
                       value={nodes.find((n) => n.id === selectedId)?.data.details || ''}
                       onChange={(e) => setDetails(selectedId, e.target.value)}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="Additional details"
-                      style={{ width: 180 }}
+                      rows={2}
+                      style={{ width: 200, resize: 'vertical', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', fontSize: 13 }}
                     />
                   </div>
                   <div>
@@ -2830,11 +2838,12 @@ export default function App() {
                   </div>
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Notes</label>
-                    <input
+                    <textarea
                       value={nodes.find((n) => n.id === selectedId)?.data.notes || ''}
                       onChange={(e) => setNotes(selectedId, e.target.value)}
                       placeholder="Status notes..."
-                      style={{ width: '100%' }}
+                      rows={2}
+                      style={{ width: '100%', resize: 'vertical', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', fontSize: 13 }}
                     />
                   </div>
                   <button onClick={() => setSelectedId(null)} style={{ background: '#64748b', color: 'white' }}>Close</button>
@@ -2890,6 +2899,34 @@ export default function App() {
                   }).map((n) => n.data.subtitle!))).map((s) => (
                     <label key={s} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
                       <input type="checkbox" checked={listFilterSubtitle.includes(s)} onChange={(e) => setListFilterSubtitle(e.target.checked ? [...listFilterSubtitle, s] : listFilterSubtitle.filter((x) => x !== s))} /> {s}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
+                  Details {listFilterDetails.length > 0 ? `(${listFilterDetails.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setListFilterDetails([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {Array.from(new Set(nodes.filter((n) => {
+                    if (!n.id.startsWith('task-') || !n.data.details) return false;
+                    if (listFilterBlock.length === 0 && listFilterSubtitle.length === 0) return true;
+                    if (listFilterSubtitle.length > 0 && !listFilterSubtitle.includes(n.data.subtitle || '')) return false;
+                    if (listFilterBlock.length > 0) {
+                      let cur = n;
+                      let inBlock = false;
+                      while (cur) {
+                        if (listFilterBlock.includes(cur.id)) { inBlock = true; break; }
+                        if (!cur.parentNode) break;
+                        cur = nodes.find((x) => x.id === cur.parentNode);
+                      }
+                      if (!inBlock) return false;
+                    }
+                    return true;
+                  }).map((n) => n.data.details!))).map((d) => (
+                    <label key={d} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={listFilterDetails.includes(d)} onChange={(e) => setListFilterDetails(e.target.checked ? [...listFilterDetails, d] : listFilterDetails.filter((x) => x !== d))} /> {d}
                     </label>
                   ))}
                 </div>
