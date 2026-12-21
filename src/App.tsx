@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, Component, type ErrorInfo, type ReactNode } from 'react';
 import ReactFlow, {
   addEdge,
   Background,
@@ -348,6 +348,8 @@ export default function App() {
   const [baselineModal, setBaselineModal] = useState(false);
   const [baselineName, setBaselineName] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<{ type: 'node' | 'edge' | 'baseline' | 'person'; id?: string } | null>(null);
+  const swimContainerRef = useRef<HTMLDivElement>(null);
+  const [linkPositions, setLinkPositions] = useState<Record<string, { xStart: number; xEnd: number; y: number }>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
 
@@ -1627,6 +1629,30 @@ export default function App() {
     });
   }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, filterTask, swimMode, dayOffset, nodes]);
 
+  // Measure actual bar positions for predecessor links
+  useLayoutEffect(() => {
+    if (!showPredLinks || !swimContainerRef.current) return;
+    const container = swimContainerRef.current;
+    const bars = container.querySelectorAll('[data-task-bar]');
+    const next: Record<string, { xStart: number; xEnd: number; y: number }> = {};
+    const cRect = container.getBoundingClientRect();
+    bars.forEach((el) => {
+      const id = el.getAttribute('data-task-id');
+      if (!id) return;
+      const r = el.getBoundingClientRect();
+      const xStart = ((r.left - cRect.left) / cRect.width) * 100;
+      const xEnd = ((r.right - cRect.left) / cRect.width) * 100;
+      const y = r.top - cRect.top + r.height / 2;
+      if (!next[id] || xStart < next[id].xStart) {
+        next[id] = { xStart, xEnd, y };
+      } else {
+        next[id].xEnd = Math.max(next[id].xEnd, xEnd);
+      }
+    });
+    setLinkPositions(next);
+  }, [showPredLinks, filteredScheduled, swimMode, dayOffset, largeBars, staggerTasks, nodes, edges]);
+
+
   const tasksByPerson = useMemo(() => {
     const map: Record<string, ScheduledTask[]> = {};
     people.forEach((p) => (map[p.id] = []));
@@ -2271,7 +2297,7 @@ export default function App() {
                 )}
               </div>
             </div>
-            <div style={{ position: 'relative' }}>
+            <div ref={swimContainerRef} style={{ position: 'relative' }}>
             <svg width="0" height="0" style={{ position: 'absolute' }}>
               <defs>
                 <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
@@ -2478,6 +2504,8 @@ export default function App() {
                             return (
                               <div
                                 key={t.id + '-' + si}
+                                data-task-bar
+                                data-task-id={t.id}
                                 title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
                                 onClick={() => setSelectedId(t.id)}
                                 style={{
@@ -2576,56 +2604,16 @@ export default function App() {
               );
             })}
             {showPredLinks && (() => {
-              const visiblePeople = swimMode === 'blocks' || swimMode === 'subtitles' ? [] : [...people.filter((p) => !filterPerson || p.id === filterPerson), { id: '__unassigned__', name: 'Unassigned', departmentId: '' } as Person];
-              const pos: Record<string, { xStart: number; xEnd: number; y: number }> = {};
-              let yOffset = 0;
-              for (const p of visiblePeople) {
-                const tasks = p.id === '__unassigned__'
-                  ? filteredScheduled.filter((t) => !t.personId)
-                  : (tasksByPerson[p.id] || []);
-                if (p.id === '__unassigned__' && tasks.length === 0) continue;
-                const laneOf: Record<string, number> = {};
-                if (staggerTasks) {
-                  const lanes: { end: string }[] = [];
-                  const sorted = [...tasks].sort((a, b) => a.start.localeCompare(b.start));
-                  for (const t of sorted) {
-                    let lane = 0;
-                    while (lane < lanes.length && lanes[lane].end >= t.start) lane++;
-                    if (lane === lanes.length) lanes.push({ end: t.finish });
-                    else lanes[lane].end = t.finish;
-                    laneOf[t.id] = lane;
-                  }
-                } else {
-                  for (const t of tasks) laneOf[t.id] = 0;
-                }
-                const numLanes = staggerTasks ? Math.max(Object.values(laneOf).reduce((m, v) => Math.max(m, v), 0) + 1, 1) : 1;
-                const laneStep = largeBars ? 48 : 26;
-                const rowHeight = (largeBars ? 52 : 28) + (numLanes - 1) * laneStep;
-                const dayWidthPct = 100 / Math.max(totalDays, 1);
-                for (const t of tasks) {
-                  const slices = t.daySlices && t.daySlices.length > 0 ? t.daySlices : [{ date: t.start, hours: t.hours, offsetHours: 0, dayCapacity: 8 }];
-                  const first = slices[0];
-                  const last = slices[slices.length - 1];
-                  const startIdx = daysBetween(minDate, first.date);
-                  const endIdx = daysBetween(minDate, last.date);
-                  const xStart = startIdx * dayWidthPct + (first.dayCapacity > 0 ? first.offsetHours / first.dayCapacity : 0) * dayWidthPct;
-                  const xEnd = endIdx * dayWidthPct + (last.dayCapacity > 0 ? (last.offsetHours + last.hours) / last.dayCapacity : 1) * dayWidthPct;
-                  const lane = laneOf[t.id] ?? 0;
-                  const barH = largeBars ? 44 : 22;
-                  const laneStep = largeBars ? 48 : 26;
-                  pos[t.id] = { xStart, xEnd, y: yOffset + 4 + lane * laneStep + barH / 2 };
-                }
-                yOffset += rowHeight + 18; // border + margin + label padding/line-height buffer
-              }
               const lines: { x1: number; y1: number; x2: number; y2: number; key: string }[] = [];
               for (const e of edges) {
                 if ((e.data as any)?.kind === 'priority') continue;
-                const a = pos[e.source];
-                const b = pos[e.target];
+                const a = linkPositions[e.source];
+                const b = linkPositions[e.target];
                 if (a && b) lines.push({ x1: a.xEnd, y1: a.y, x2: b.xStart, y2: b.y, key: e.id });
               }
+              if (lines.length === 0) return null;
               return (
-                <svg style={{ position: 'absolute', left: 160, top: 0, width: 'calc(100% - 192px)', height: yOffset, pointerEvents: 'none', zIndex: 5 }}>
+                <svg style={{ position: 'absolute', left: 0, top: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 5 }}>
                   {lines.map((ln) => (
                     <line key={ln.key} x1={ln.x1 + '%'} y1={ln.y1} x2={ln.x2 + '%'} y2={ln.y2} stroke="#475569" strokeWidth="1.5" markerEnd="url(#arrow)" />
                   ))}
