@@ -350,6 +350,7 @@ export default function App() {
   const [deleteConfirm, setDeleteConfirm] = useState<{ type: 'node' | 'edge' | 'baseline' | 'person'; id?: string } | null>(null);
   const swimContainerRef = useRef<HTMLDivElement>(null);
   const [linkPositions, setLinkPositions] = useState<Record<string, { xStart: number; xEnd: number; y: number }>>({});
+  const [hoverMenu, setHoverMenu] = useState<{ id: string; x: number; y: number; blockId?: string; blockLabel?: string; pkgId?: string; pkgLabel?: string; subtitle?: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
 
@@ -2297,7 +2298,12 @@ export default function App() {
                 )}
               </div>
             </div>
-            <div ref={swimContainerRef} style={{ position: 'relative' }}>
+            <div ref={swimContainerRef} style={{ position: 'relative' }} onClick={(e) => {
+              const t = e.target as HTMLElement;
+              if (!t.closest('[data-task-bar]') && !t.closest('button') && !t.closest('input') && !t.closest('select')) {
+                setSelectedId(null);
+              }
+            }}>
             <svg width="0" height="0" style={{ position: 'absolute' }}>
               <defs>
                 <marker id="arrow" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
@@ -2506,8 +2512,24 @@ export default function App() {
                                 key={t.id + '-' + si}
                                 data-task-bar
                                 data-task-id={t.id}
-                                title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nClick to edit`}
+                                title={(() => {
+                                  const n = nodes.find((x) => x.id === t.id);
+                                  const block = n ? nodes.find((x) => x.id === n.parentNode) : null;
+                                  const pkg = n ? getWorkPackageName(n.id) : '';
+                                  const sub = n?.data.subtitle || '';
+                                  return `${t.label}${sub ? ' [' + sub + ']' : ''}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}%`;
+                                })()}
                                 onClick={() => setSelectedId(t.id)}
+                                onMouseEnter={(e) => {
+                                  const n = nodes.find((x) => x.id === t.id);
+                                  if (!n) return;
+                                  const block = nodes.find((x) => x.id === n.parentNode);
+                                  const pkg = getWorkPackageName(n.id);
+                                  const sub = n.data.subtitle || '';
+                                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                  setHoverMenu({ id: t.id, x: rect.left, y: rect.bottom + 4, blockId: block?.id, blockLabel: block?.data.label, pkgId: pkg ? n.parentNode : undefined, pkgLabel: pkg, subtitle: sub });
+                                }}
+                                onMouseLeave={() => setTimeout(() => setHoverMenu((m) => m?.id === t.id ? null : m), 150)}
                                 style={{
                                   position: 'absolute',
                                   left: `${leftPct}%`,
@@ -2520,7 +2542,13 @@ export default function App() {
                                 {Array.from({ length: stackCount }).map((_, stk) => (
                                   <div
                                     key={t.id + '-' + si + '-stk-' + stk}
-                                    title={`${t.label}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total\n${t.pct}%\nParallel ${stk + 1}/${stackCount}\nClick to edit`}
+                                    title={(() => {
+                                      const n = nodes.find((x) => x.id === t.id);
+                                      const block = n ? nodes.find((x) => x.id === n.parentNode) : null;
+                                      const pkg = n ? getWorkPackageName(n.id) : '';
+                                      const sub = n?.data.subtitle || '';
+                                      return `${t.label}${sub ? ' [' + sub + ']' : ''}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}% · Parallel ${stk + 1}/${stackCount}`;
+                                    })()}
                                     onClick={() => setSelectedId(t.id)}
                                     style={{
                                       position: 'absolute',
@@ -2621,8 +2649,70 @@ export default function App() {
               );
             })()}
             </div>
+            {hoverMenu && (
+              <div
+                style={{
+                  position: 'fixed',
+                  left: hoverMenu.x,
+                  top: hoverMenu.y,
+                  background: '#fff',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: 6,
+                  padding: 8,
+                  zIndex: 100,
+                  boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+                  fontSize: 12,
+                }}
+                onMouseEnter={() => {}}
+                onMouseLeave={() => setHoverMenu(null)}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{ fontWeight: 'bold', marginBottom: 6 }}>Jump to filter</div>
+                {hoverMenu.pkgLabel && (
+                  <button
+                    onClick={() => {
+                      const n = nodes.find((x) => x.id === hoverMenu.id);
+                      if (n?.parentNode) {
+                        const parent = nodes.find((x) => x.id === n.parentNode);
+                        if (parent?.id.startsWith('phase-')) setFilterPhase(parent.id);
+                        else if (parent?.parentNode) {
+                          const gp = nodes.find((x) => x.id === parent.parentNode);
+                          if (gp?.id.startsWith('phase-')) setFilterPhase(gp.id);
+                        }
+                      }
+                      setHoverMenu(null);
+                    }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 4, padding: '4px 8px', background: '#f1f5f9', border: 'none', borderRadius: 4, cursor: 'pointer' }}
+                  >
+                    Package: {hoverMenu.pkgLabel}
+                  </button>
+                )}
+                {hoverMenu.blockId && (
+                  <button
+                    onClick={() => {
+                      setFilterBlock([hoverMenu.blockId!]);
+                      setHoverMenu(null);
+                    }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', marginBottom: 4, padding: '4px 8px', background: '#f1f5f9', border: 'none', borderRadius: 4, cursor: 'pointer' }}
+                  >
+                    Block: {hoverMenu.blockLabel}
+                  </button>
+                )}
+                {hoverMenu.subtitle && (
+                  <button
+                    onClick={() => {
+                      setFilterSubtitle([hoverMenu.subtitle!]);
+                      setHoverMenu(null);
+                    }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '4px 8px', background: '#f1f5f9', border: 'none', borderRadius: 4, cursor: 'pointer' }}
+                  >
+                    Subtitle: {hoverMenu.subtitle}
+                  </button>
+                )}
+              </div>
+            )}
             {selectedId && nodes.find((n) => n.id === selectedId) && (
-              <div style={{ marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1' }}>
+              <div style={{ position: 'sticky', bottom: 0, marginTop: 20, padding: 16, background: '#f1f5f9', borderRadius: 8, border: '1px solid #cbd5e1', zIndex: 10 }} onClick={(e) => e.stopPropagation()}>
                 <h3 style={{ marginTop: 0 }}>Edit Task: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getLiveLabel(n) : ''; })()}</h3>
                 <p style={{ margin: '0 0 12px', fontSize: 13, color: '#475569' }}>
                   Work Package: {(() => { const n = nodes.find((n) => n.id === selectedId); return n ? getWorkPackageName(n.id) || '—' : '—'; })()}
