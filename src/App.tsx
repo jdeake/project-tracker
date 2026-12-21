@@ -83,6 +83,7 @@ type TaskData = {
   durationMultiplier?: number; // multiplies hours for this task only (default 1)
   startDate?: string; // optional earliest start date (YYYY-MM-DD); defaults to now
   subtitle?: string; // specific label for this instance (e.g. ECN number)
+  details?: string; // free-text details for this task
   priorityBoost?: number; // positive = higher priority (scheduled sooner)
   parallelInstances?: number; // max simultaneous instances (multiplies throughput for this task)
   completedDate?: string; // date when marked 100% (YYYY-MM-DD); used for swimlane history
@@ -331,6 +332,7 @@ export default function App() {
   const [filterPhase, setFilterPhase] = useState<string>('');
   const [filterBlock, setFilterBlock] = useState<string[]>([]);
   const [filterSubtitle, setFilterSubtitle] = useState<string[]>([]);
+  const [filterDetails, setFilterDetails] = useState<string[]>([]);
   const [filterTask, setFilterTask] = useState<string[]>([]);
   const [listFilterPerson, setListFilterPerson] = useState<string>('');
   const [listFilterPhase, setListFilterPhase] = useState<string>('');
@@ -1118,6 +1120,13 @@ export default function App() {
     );
   };
 
+  const setDetails = (nodeId: string, details: string) => {
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, details: details || undefined } } : n))
+    );
+  };
+
   const selectedNode = nodes.find((n) => n.id === selectedId);
 
   const scheduledTasks: ScheduledTask[] = useMemo(() => {
@@ -1586,6 +1595,11 @@ export default function App() {
         const sub = node?.data.subtitle || '';
         if (!filterSubtitle.includes(sub)) return false;
       }
+      if (filterDetails.length > 0) {
+        const node = nodes.find((n) => n.id === t.id);
+        const det = node?.data.details || '';
+        if (!filterDetails.includes(det)) return false;
+      }
       if (filterTask.length > 0 && !filterTask.includes(t.id)) return false;
       if (swimMode === 'daily') {
         const node = nodes.find((n) => n.id === t.id);
@@ -1628,7 +1642,7 @@ export default function App() {
       }
       return true;
     });
-  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, filterTask, swimMode, dayOffset, nodes]);
+  }, [scheduledTasks, filterPerson, filterPhase, filterBlock, filterSubtitle, filterDetails, filterTask, swimMode, dayOffset, nodes]);
 
   // Measure actual bar positions for predecessor links
   useLayoutEffect(() => {
@@ -2224,6 +2238,34 @@ export default function App() {
               </div>
               <div style={{ position: 'relative', fontSize: 11 }}>
                 <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
+                  Details {filterDetails.length > 0 ? `(${filterDetails.length})` : ''} ▾
+                </button>
+                <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
+                  <div style={{ padding: 4, borderBottom: '1px solid #eee' }}><button onClick={() => setFilterDetails([])} style={{ fontSize: 10 }}>Clear</button></div>
+                  {Array.from(new Set(nodes.filter((n) => {
+                    if (!n.id.startsWith('task-') || !n.data.details) return false;
+                    if (filterBlock.length === 0 && filterSubtitle.length === 0) return true;
+                    if (filterSubtitle.length > 0 && !filterSubtitle.includes(n.data.subtitle || '')) return false;
+                    if (filterBlock.length > 0) {
+                      let cur = n;
+                      let inBlock = false;
+                      while (cur) {
+                        if (filterBlock.includes(cur.id)) { inBlock = true; break; }
+                        if (!cur.parentNode) break;
+                        cur = nodes.find((x) => x.id === cur.parentNode);
+                      }
+                      if (!inBlock) return false;
+                    }
+                    return true;
+                  }).map((n) => n.data.details!))).map((d) => (
+                    <label key={d} style={{ display: 'block', padding: '2px 6px', cursor: 'pointer' }}>
+                      <input type="checkbox" checked={filterDetails.includes(d)} onChange={(e) => setFilterDetails(e.target.checked ? [...filterDetails, d] : filterDetails.filter((x) => x !== d))} /> {d}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div style={{ position: 'relative', fontSize: 11 }}>
+                <button onClick={(e) => { e.stopPropagation(); const el = e.currentTarget.nextSibling as HTMLElement; if (el) el.style.display = el.style.display === 'block' ? 'none' : 'block'; }} style={{ minWidth: 100, textAlign: 'left' }}>
                   Tasks {filterTask.length > 0 ? `(${filterTask.length})` : ''} ▾
                 </button>
                 <div style={{ display: 'none', position: 'absolute', top: '100%', left: 0, background: 'white', border: '1px solid #ccc', borderRadius: 4, maxHeight: 200, overflow: 'auto', zIndex: 10, minWidth: 140 }}>
@@ -2517,7 +2559,9 @@ export default function App() {
                                   const block = n ? nodes.find((x) => x.id === n.parentNode) : null;
                                   const pkg = n ? getWorkPackageName(n.id) : '';
                                   const sub = n?.data.subtitle || '';
-                                  return `${t.label}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\nSubtitle: ${sub || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}%`;
+                                  const det = n?.data.details || '';
+                                  const notes = n?.data.notes || '';
+                                  return `${t.label}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\nSubtitle: ${sub || '—'}\nDetails: ${det || '—'}\nNotes: ${notes || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}%`;
                                 })()}
                                 onClick={() => setSelectedId(t.id)}
                                 style={{
@@ -2537,7 +2581,9 @@ export default function App() {
                                       const block = n ? nodes.find((x) => x.id === n.parentNode) : null;
                                       const pkg = n ? getWorkPackageName(n.id) : '';
                                       const sub = n?.data.subtitle || '';
-                                      return `${t.label}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\nSubtitle: ${sub || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}% · Parallel ${stk + 1}/${stackCount}`;
+                                      const det = n?.data.details || '';
+                                      const notes = n?.data.notes || '';
+                                      return `${t.label}\nWork Package: ${pkg || '—'}\nBlock: ${block?.data.label || '—'}\nSubtitle: ${sub || '—'}\nDetails: ${det || '—'}\nNotes: ${notes || '—'}\n${sl.date}: ${sl.hours.toFixed(1)}h\n${t.start} → ${t.finish}\n${t.hours}h total · ${t.pct}% · Parallel ${stk + 1}/${stackCount}`;
                                     })()}
                                     onClick={() => setSelectedId(t.id)}
                                     style={{
@@ -2687,6 +2733,14 @@ export default function App() {
                         </button>
                       );
                     }
+                    const det = n.data.details || '';
+                    if (det) {
+                      btns.push(
+                        <button key="det" onClick={() => setFilterDetails([det])} style={{ fontSize: 11, padding: '4px 8px', background: '#f3e8ff', border: '1px solid #c4b5fd', borderRadius: 4, cursor: 'pointer' }}>
+                          Filter to Details: {det}
+                        </button>
+                      );
+                    }
                     return btns.length > 0 ? btns : null;
                   })()}
                 </div>
@@ -2700,6 +2754,17 @@ export default function App() {
                       onKeyDown={stopKey}
                       placeholder="ECN222555"
                       style={{ width: 140 }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, display: 'block' }}>Details</label>
+                    <input
+                      value={nodes.find((n) => n.id === selectedId)?.data.details || ''}
+                      onChange={(e) => setDetails(selectedId, e.target.value)}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      placeholder="Additional details"
+                      style={{ width: 180 }}
                     />
                   </div>
                   <div>
