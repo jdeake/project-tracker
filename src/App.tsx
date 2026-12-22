@@ -317,7 +317,7 @@ export default function App() {
   const [templateWorkflows, setTemplateWorkflows] = useState<TemplateWorkflow[]>(saved?.templateWorkflows || []);
   const [baselines, setBaselines] = useState<Baseline[]>(saved?.baselines || []);
   const [view, setView] = useState<'diagram' | 'list' | 'people' | 'templates' | 'swim' | 'departments' | 'holidays'>('diagram');
-  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month' | 'blocks' | 'subtitles'>('package');
+  const [swimMode, setSwimMode] = useState<'package' | 'daily' | 'weekly' | 'month' | 'blocks' | 'subtitles' | 'details'>('package');
   const [dayOffset, setDayOffset] = useState(0);
   const [showBlocks, setShowBlocks] = useState(false);
   const [staggerTasks, setStaggerTasks] = useState(false);
@@ -2257,6 +2257,7 @@ export default function App() {
               <button onClick={() => setSwimMode('month')} style={{ fontWeight: swimMode === 'month' ? 'bold' : 'normal' }}>30 Days</button>
               <button onClick={() => setSwimMode('blocks')} style={{ fontWeight: swimMode === 'blocks' ? 'bold' : 'normal' }}>By Block</button>
               <button onClick={() => setSwimMode('subtitles')} style={{ fontWeight: swimMode === 'subtitles' ? 'bold' : 'normal' }}>By Subtitle</button>
+              <button onClick={() => setSwimMode('details')} style={{ fontWeight: swimMode === 'details' ? 'bold' : 'normal' }}>By Details</button>
               <button onClick={() => setStaggerTasks((s) => !s)} style={{ fontWeight: staggerTasks ? 'bold' : 'normal', marginLeft: 12 }}>
                 {staggerTasks ? 'Staggered' : 'Single Line'}
               </button>
@@ -2433,7 +2434,7 @@ export default function App() {
                 </marker>
               </defs>
             </svg>
-            {(swimMode === 'blocks' || swimMode === 'subtitles'
+            {(swimMode === 'blocks' || swimMode === 'subtitles' || swimMode === 'details'
               ? (() => {
                   const groups = new Map<string, { id: string; name: string; tasks: ScheduledTask[] }>();
                   for (const t of filteredScheduled) {
@@ -2445,9 +2446,12 @@ export default function App() {
                       const block = nodes.find((n) => n.id === blockId);
                       key = blockId || 'no-block';
                       name = block?.data.label || 'No Block';
-                    } else {
+                    } else if (swimMode === 'subtitles') {
                       key = node?.data.subtitle || 'no-subtitle';
                       name = key === 'no-subtitle' ? '(no subtitle)' : key;
+                    } else {
+                      key = node?.data.details || 'no-details';
+                      name = key === 'no-details' ? '(no details)' : key;
                     }
                     if (!groups.has(key)) groups.set(key, { id: key, name, tasks: [] });
                     groups.get(key)!.tasks.push(t);
