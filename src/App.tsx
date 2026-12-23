@@ -92,6 +92,7 @@ type TaskData = {
   priorityBoost?: number; // positive = higher priority (scheduled sooner)
   parallelInstances?: number; // max simultaneous instances (multiplies throughput for this task)
   completedDate?: string; // date when marked 100% (YYYY-MM-DD); used for swimlane history
+  lagDays?: number; // working days to wait after predecessor finishes (blocks only)
 };
 type DaySlice = {
   date: string;
@@ -1214,6 +1215,13 @@ export default function App() {
     );
   };
 
+  const setLagDays = (nodeId: string, days: number) => {
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, lagDays: days > 0 ? days : undefined } } : n))
+    );
+  };
+
   const selectedNode = nodes.find((n) => n.id === selectedId);
 
   // Sync local text state when selection changes
@@ -1442,6 +1450,12 @@ export default function App() {
         // Force start no earlier than the latest predecessor
         if (latestPredDate > cursor) {
           cursor = latestPredDate;
+        }
+        // Apply block lag (working days after predecessor)
+        const blockNode = nodes.find((n) => n.id === node.parentNode);
+        const lagDays = blockNode?.data.lagDays || 0;
+        if (lagDays > 0 && latestPredDate >= cursor) {
+          cursor = addWorking(cursor, lagDays);
         }
 
         // Walk forward day by day, consuming only remaining capacity
@@ -2237,6 +2251,21 @@ export default function App() {
                   Effective: {people.find((p) => p.id === getEffectivePerson(selectedId))?.name ?? 'none'}<br />
                   % Complete: {getPercentComplete(selectedId)}%
                 </p>
+                {selectedId.startsWith('block-') && (
+                  <>
+                    <label>Lag Days (working days after predecessor)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={selectedNode.data.lagDays ?? 0}
+                      onChange={(e) => setLagDays(selectedId, Number(e.target.value))}
+                      onMouseDown={focusAndStop}
+                      onKeyDown={stopKey}
+                      style={{ width: '100%', margin: '4px 0 12px' }}
+                    />
+                  </>
+                )}
                 {(selectedId.startsWith('block-') || selectedId.startsWith('phase-')) && (
                   <>
                     <h4>Add Task</h4>
