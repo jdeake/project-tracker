@@ -818,7 +818,7 @@ export default function App() {
         : `${liveName}${sub}${instStr}${hoursStr}${markers}\n${pct}%`;
       return { ...n, data: { ...n.data, label } };
     });
-  }, [nodes, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
+  }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
   const totalCost = useMemo(() => {
     return nodes
@@ -832,7 +832,7 @@ export default function App() {
         const taskNode = nodes.find((n) => n.id === t.id);
         return sum + getTaskCost(taskNode, person, rate, hours);
       }, 0);
-  }, [nodes, people, departments, getEffectivePerson, getLiveHours]);
+  }, [nodesKey, people, departments, getEffectivePerson, getLiveHours]);
 
   const growToFit = (parentId: string) => {
     setNodes((nds) => {
@@ -1201,7 +1201,7 @@ export default function App() {
 
   // Nodes signature excluding selection (so clicks don't trigger reschedule)
   const nodesKey = useMemo(() => 
-    nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
     [nodes]
   );
 
