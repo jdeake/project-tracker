@@ -797,6 +797,12 @@ export default function App() {
     return map;
   }, [edges]);
 
+  // Nodes signature excluding selection (so clicks don't trigger reschedule)
+  const nodesKey = useMemo(() => 
+    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    [nodes]
+  );
+
   const displayNodes = useMemo(() => {
     return nodes.map((n) => {
       const personId = getEffectivePerson(n.id);
@@ -1073,6 +1079,13 @@ export default function App() {
 
     for (const t of sortedTasks) {
       if (!overwrite && t.data.personId) continue;
+      // Skip tasks in blocks named "things I forgot"
+      let parent = nodes.find((n) => n.id === t.parentNode);
+      while (parent) {
+        if (parent.id.startsWith('block-') && parent.data.label?.toLowerCase() === 'things i forgot') break;
+        parent = nodes.find((n) => n.id === parent.parentNode);
+      }
+      if (parent && parent.data.label?.toLowerCase() === 'things i forgot') continue;
       const tmplId = t.data.templateId;
       const group = tmplId ? templateToGroup[tmplId] : undefined;
       if (!group || group.members.length === 0) continue;
@@ -1198,12 +1211,6 @@ export default function App() {
       setLocalNotes(selectedNode.data.notes || '');
     }
   }, [selectedId]);
-
-  // Nodes signature excluding selection (so clicks don't trigger reschedule)
-  const nodesKey = useMemo(() => 
-    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
-    [nodes]
-  );
 
   const scheduledTasks: ScheduledTask[] = useMemo(() => {
     const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
