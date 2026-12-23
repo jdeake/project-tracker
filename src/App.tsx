@@ -680,9 +680,8 @@ export default function App() {
       return !!sourceNode.parentNode && sourceNode.parentNode === targetNode.parentNode;
     }
     if (sk === 'block') {
-      // Priority links can cross work packages; predecessor links stay within package
-      if (linkMode === 'priority') return true;
-      return !!sourceNode.parentNode && sourceNode.parentNode === targetNode.parentNode;
+      // Blocks can link across work packages (both predecessor and priority)
+      return true;
     }
     if (sk === 'phase') {
       return true;
@@ -799,12 +798,19 @@ export default function App() {
 
   // Nodes signature excluding selection (so clicks don't trigger reschedule)
   const nodesKey = useMemo(() => 
-    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    [nodes]
+  );
+  // Separate key for positions only
+  const positionsKey = useMemo(() => 
+    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}`).join('|'),
     [nodes]
   );
 
-  const displayNodes = useMemo(() => {
-    return nodes.map((n) => {
+  // Compute labels only when data changes (not on drag)
+  const nodeLabels = useMemo(() => {
+    const map: Record<string, string> = {};
+    nodes.forEach((n) => {
       const personId = getEffectivePerson(n.id);
       const person = people.find((p) => p.id === personId);
       const pct = getPercentComplete(n.id);
@@ -819,12 +825,20 @@ export default function App() {
       const instStr = inst > 1 ? ` x${inst}` : '';
       const sub = n.data.subtitle ? ` [${n.data.subtitle}]` : '';
       const liveName = n.id.startsWith('task-') ? getLiveLabel(n) : n.data.label;
-      const label = person
+      map[n.id] = person
         ? `${liveName}${sub}${instStr}${hoursStr}${markers}\n(${person.name}) ${pct}%`
         : `${liveName}${sub}${instStr}${hoursStr}${markers}\n${pct}%`;
-      return { ...n, data: { ...n.data, label } };
     });
+    return map;
   }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
+
+  // Merge labels with current positions (cheap, runs on drag)
+  const displayNodes = useMemo(() => {
+    return nodes.map((n) => ({
+      ...n,
+      data: { ...n.data, label: nodeLabels[n.id] || n.data.label },
+    }));
+  }, [positionsKey, nodeLabels]);
 
   const totalCost = useMemo(() => {
     return nodes
