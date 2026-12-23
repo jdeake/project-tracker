@@ -802,12 +802,6 @@ export default function App() {
     nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
     [nodes]
   );
-  // Separate key for positions only
-  const positionsKey = useMemo(() => 
-    nodes.map((n) => `${n.id}:${n.position.x}:${n.position.y}`).join('|'),
-    [nodes]
-  );
-
   // Compute labels only when data changes (not on drag)
   const nodeLabels = useMemo(() => {
     const map: Record<string, string> = {};
@@ -833,13 +827,22 @@ export default function App() {
     return map;
   }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
-  // Merge labels with current positions (cheap, runs on drag)
-  const displayNodes = useMemo(() => {
-    return nodes.map((n) => ({
-      ...n,
-      data: { ...n.data, label: nodeLabels[n.id] || n.data.label },
-    }));
-  }, [positionsKey, nodeLabels]);
+  // Update labels in nodes when nodeLabels changes
+  useEffect(() => {
+    setNodes((nds) => {
+      let changed = false;
+      const updated = nds.map((n) => {
+        const newLabel = nodeLabels[n.id];
+        if (newLabel && newLabel !== n.data.label) {
+          changed = true;
+          return { ...n, data: { ...n.data, label: newLabel } };
+        }
+        return n;
+      });
+      return changed ? updated : nds;
+    });
+  }, [nodeLabels]);
+  const displayNodes = nodes;
 
   const totalCost = useMemo(() => {
     return nodes
