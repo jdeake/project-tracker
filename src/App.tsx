@@ -608,7 +608,7 @@ export default function App() {
   };
 
   const manualSave = () => {
-    const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
+    const data = { nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays };
     if ((window as any).electronAPI?.saveData) {
       (window as any).electronAPI.saveData(data);
     }
@@ -621,7 +621,7 @@ export default function App() {
   };
 
   const saveToFile = () => {
-    const data = { nodes, edges, departments, people, templates, groups, baselines, customHolidays };
+    const data = { nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -645,6 +645,7 @@ export default function App() {
           setPeople(data.people || defaultPeople);
           setTemplates(data.templates || defaultTemplates);
           setGroups(data.groups || []);
+          setTemplateWorkflows(data.templateWorkflows || []);
           setBaselines(data.baselines || []);
           if (data.customHolidays) setCustomHolidays(data.customHolidays);
           setSelectedId(null);
