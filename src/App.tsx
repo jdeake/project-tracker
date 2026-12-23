@@ -465,23 +465,31 @@ export default function App() {
             if (rootKind === 'block' && sel.id.startsWith('phase-')) newParent = sel.id;
           }
         }
-        // Use last click position if available, else offset from original
-        const dropPos = lastClickPos || { x: root.position.x + 40, y: root.position.y + 40 };
+        // Position: if pasting into a parent, place inside it;
+        // if a node is selected, place near it; otherwise offset from original
+        let rootPos: { x: number; y: number };
+        if (newParent) {
+          rootPos = { x: 30, y: 40 };
+        } else if (selectedId) {
+          const sel = nodes.find((n) => n.id === selectedId);
+          rootPos = sel ? { x: sel.position.x + 40, y: sel.position.y + 40 } : { x: root.position.x + 50, y: root.position.y + 50 };
+        } else {
+          rootPos = { x: root.position.x + 50, y: root.position.y + 50 };
+        }
         const newNodes: Node<TaskData>[] = clipboard.nodes.map((n) => {
           const prefix = n.id.startsWith('phase-') ? 'phase' : n.id.startsWith('block-') ? 'block' : 'task';
           const newId = getNextId(prefix, [...nodes, ...Object.values(idMap).map((id) => ({ id } as Node))]);
           idMap[n.id] = newId;
           const isRoot = n.id === root.id;
-          // Root goes to drop position; children keep relative offset from root
-          const relX = n.position.x - root.position.x;
-          const relY = n.position.y - root.position.y;
+          // Children keep their original relative position (ReactFlow child positions are relative to parent)
+          const pos = isRoot ? rootPos : { x: n.position.x, y: n.position.y };
           return {
             ...n,
             id: newId,
-            position: { x: dropPos.x + relX, y: dropPos.y + relY },
+            position: pos,
             selected: true,
             data: { ...n.data },
-            parentNode: isRoot && newParent ? newParent : n.parentNode,
+            parentNode: isRoot && newParent ? newParent : (n.parentNode && idMap[n.parentNode] ? idMap[n.parentNode] : n.parentNode),
           };
         });
         // Fix parentNode references for non-root nodes
