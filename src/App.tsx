@@ -348,6 +348,10 @@ export default function App() {
   const [listMode, setListMode] = useState<'current' | 'compare'>('current');
   const [hideComplete, setHideComplete] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [localLabel, setLocalLabel] = useState('');
+  const [localSubtitle, setLocalSubtitle] = useState('');
+  const [localDetails, setLocalDetails] = useState('');
+  const [localNotes, setLocalNotes] = useState('');
   const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
   const [lastClickPos, setLastClickPos] = useState<{ x: number; y: number } | null>(null);
   const flowRef = useRef<HTMLDivElement>(null);
@@ -1185,6 +1189,22 @@ export default function App() {
 
   const selectedNode = nodes.find((n) => n.id === selectedId);
 
+  // Sync local text state when selection changes
+  useEffect(() => {
+    if (selectedNode) {
+      setLocalLabel(getLiveLabel(selectedNode));
+      setLocalSubtitle(selectedNode.data.subtitle || '');
+      setLocalDetails(selectedNode.data.details || '');
+      setLocalNotes(selectedNode.data.notes || '');
+    }
+  }, [selectedId]);
+
+  // Nodes signature excluding selection (so clicks don't trigger reschedule)
+  const nodesKey = useMemo(() => 
+    nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    [nodes]
+  );
+
   const scheduledTasks: ScheduledTask[] = useMemo(() => {
     const taskNodes = nodes.filter((n) => n.id.startsWith('task-'));
     if (taskNodes.length === 0) return [];
@@ -1614,7 +1634,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodes, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
+  }, [nodesKey, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
@@ -2067,8 +2087,9 @@ export default function App() {
                 )}
                 <label>Name</label>
                 <input
-                  value={getLiveLabel(selectedNode)}
-                  onChange={(e) => renameNode(selectedId, e.target.value)}
+                  value={localLabel}
+                  onChange={(e) => setLocalLabel(e.target.value)}
+                  onBlur={() => { if (selectedId && localLabel !== getLiveLabel(selectedNode)) renameNode(selectedId, localLabel); }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                   style={{ width: '100%', margin: '4px 0 12px' }}
@@ -2077,8 +2098,9 @@ export default function App() {
                   <>
                     <label>Subtitle (e.g. ECN number)</label>
                     <input
-                      value={selectedNode.data.subtitle || ''}
-                      onChange={(e) => setSubtitle(selectedId, e.target.value)}
+                      value={localSubtitle}
+                      onChange={(e) => setLocalSubtitle(e.target.value)}
+                      onBlur={() => { if (selectedId && localSubtitle !== (selectedNode.data.subtitle || '')) setSubtitle(selectedId, localSubtitle); }}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="ECN222555"
@@ -2086,8 +2108,9 @@ export default function App() {
                     />
                     <label>Details</label>
                     <input
-                      value={selectedNode.data.details || ''}
-                      onChange={(e) => setDetails(selectedId, e.target.value)}
+                      value={localDetails}
+                      onChange={(e) => setLocalDetails(e.target.value)}
+                      onBlur={() => { if (selectedId && localDetails !== (selectedNode.data.details || '')) setDetails(selectedId, localDetails); }}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="Additional details"
@@ -2116,8 +2139,9 @@ export default function App() {
                     </p>
                     <label>Notes</label>
                     <textarea
-                      value={selectedNode.data.notes || ''}
-                      onChange={(e) => setNotes(selectedId, e.target.value)}
+                      value={localNotes}
+                      onChange={(e) => setLocalNotes(e.target.value)}
+                      onBlur={() => { if (selectedId && localNotes !== (selectedNode.data.notes || '')) setNotes(selectedId, localNotes); }}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="Status notes..."
@@ -2843,8 +2867,9 @@ export default function App() {
                   <div style={{ minWidth: 160 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Subtitle</label>
                     <textarea
-                      value={nodes.find((n) => n.id === selectedId)?.data.subtitle || ''}
-                      onChange={(e) => setSubtitle(selectedId, e.target.value)}
+                      value={localSubtitle}
+                      onChange={(e) => setLocalSubtitle(e.target.value)}
+                      onBlur={() => { if (selectedId && localSubtitle !== (nodes.find((n) => n.id === selectedId)?.data.subtitle || '')) setSubtitle(selectedId, localSubtitle); }}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="ECN222555"
@@ -2855,8 +2880,9 @@ export default function App() {
                   <div style={{ minWidth: 200 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Details</label>
                     <textarea
-                      value={nodes.find((n) => n.id === selectedId)?.data.details || ''}
-                      onChange={(e) => setDetails(selectedId, e.target.value)}
+                      value={localDetails}
+                      onChange={(e) => setLocalDetails(e.target.value)}
+                      onBlur={() => { if (selectedId && localDetails !== (nodes.find((n) => n.id === selectedId)?.data.details || '')) setDetails(selectedId, localDetails); }}
                       onMouseDown={focusAndStop}
                       onKeyDown={stopKey}
                       placeholder="Additional details"
@@ -2918,8 +2944,9 @@ export default function App() {
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <label style={{ fontSize: 12, display: 'block' }}>Notes</label>
                     <textarea
-                      value={nodes.find((n) => n.id === selectedId)?.data.notes || ''}
-                      onChange={(e) => setNotes(selectedId, e.target.value)}
+                      value={localNotes}
+                      onChange={(e) => setLocalNotes(e.target.value)}
+                      onBlur={() => { if (selectedId && localNotes !== (nodes.find((n) => n.id === selectedId)?.data.notes || '')) setNotes(selectedId, localNotes); }}
                       placeholder="Status notes..."
                       rows={2}
                       style={{ width: '100%', resize: 'vertical', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', fontSize: 13 }}
