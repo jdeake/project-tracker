@@ -2111,6 +2111,7 @@ export default function App() {
                     <p style={{ fontSize: 13, margin: '4px 0 12px' }}>
                       Base Hours: {getLiveHours(selectedNode)} (set in Templates)<br />
                       Instances: {selectedNode.data.instances ?? 1}<br />
+                      Duration Multiplier: {selectedNode.data.durationMultiplier ?? 1}<br />
                       Total Hours: {(getLiveHours(selectedNode) * (selectedNode.data.instances ?? 1) * (selectedNode.data.durationMultiplier ?? 1)).toFixed(2)}
                     </p>
                     <label>Notes</label>
