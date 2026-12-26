@@ -1208,6 +1208,50 @@ export default function App() {
     );
   };
 
+  // Propagate subtitle, details, notes down predecessor chain
+  const propagateDownChain = (nodeId: string) => {
+    const node = nodes.find((n) => n.id === nodeId);
+    if (!node) return;
+    const subtitle = node.data.subtitle;
+    const details = node.data.details;
+    const notes = node.data.notes;
+    // Build successor map from predecessor edges
+    const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
+    const successors: Record<string, string[]> = {};
+    predEdges.forEach((e) => {
+      if (!successors[e.source]) successors[e.source] = [];
+      successors[e.source].push(e.target);
+    });
+    // Walk down the chain
+    const toUpdate = new Set<string>();
+    const stack = [nodeId];
+    while (stack.length) {
+      const cur = stack.pop()!;
+      for (const succ of successors[cur] || []) {
+        if (!toUpdate.has(succ) && succ !== nodeId) {
+          toUpdate.add(succ);
+          stack.push(succ);
+        }
+      }
+    }
+    if (toUpdate.size === 0) return;
+    pushHistory();
+    setNodes((nds) =>
+      nds.map((n) => {
+        if (!toUpdate.has(n.id)) return n;
+        return {
+          ...n,
+          data: {
+            ...n.data,
+            subtitle: subtitle || n.data.subtitle,
+            details: details || n.data.details,
+            notes: notes || n.data.notes,
+          },
+        };
+      })
+    );
+  };
+
   const setLagDays = (nodeId: string, days: number) => {
     pushHistory();
     setNodes((nds) =>
@@ -2175,6 +2219,12 @@ export default function App() {
                       placeholder="Status notes..."
                       style={{ width: '100%', height: 80, margin: '4px 0 12px', resize: 'vertical' }}
                     />
+                    <button
+                      onClick={() => propagateDownChain(selectedId)}
+                      style={{ width: '100%', margin: '4px 0 12px', background: '#0ea5e9', color: 'white' }}
+                    >
+                      Propagate to Successors
+                    </button>
                     <label>Task Allocation % (overrides person default)</label>
                     <input
                       type="number"
