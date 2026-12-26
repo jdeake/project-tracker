@@ -827,22 +827,11 @@ export default function App() {
     return map;
   }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
-  // Update labels in nodes when nodeLabels changes
-  useEffect(() => {
-    setNodes((nds) => {
-      let changed = false;
-      const updated = nds.map((n) => {
-        const newLabel = nodeLabels[n.id];
-        if (newLabel && newLabel !== n.data.label) {
-          changed = true;
-          return { ...n, data: { ...n.data, label: newLabel } };
-        }
-        return n;
-      });
-      return changed ? updated : nds;
-    });
-  }, [nodeLabels]);
-  const displayNodes = nodes;
+  // Merge labels with current nodes
+  const displayNodes = nodes.map((n) => ({
+    ...n,
+    data: { ...n.data, label: nodeLabels[n.id] || n.data.label },
+  }));
 
   const totalCost = useMemo(() => {
     return nodes
@@ -896,10 +885,11 @@ export default function App() {
 
   const addBlock = () => {
     pushHistory();
-    const parent =
-      selectedId && nodes.find((n) => n.id === selectedId && n.id.startsWith('phase-'))
-        ? selectedId
-        : nodes.find((n) => n.id.startsWith('phase-'))?.id;
+    // Allow phase or block as parent (nested blocks)
+    const selected = selectedId ? nodes.find((n) => n.id === selectedId) : null;
+    const parent = (selected && (selected.id.startsWith('phase-') || selected.id.startsWith('block-')))
+      ? selectedId
+      : nodes.find((n) => n.id.startsWith('phase-'))?.id;
     if (!parent) return;
     const siblings = nodes.filter((n) => n.parentNode === parent && n.id.startsWith('block-'));
     const id = getNextId('block', nodes);
