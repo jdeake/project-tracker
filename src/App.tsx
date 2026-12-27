@@ -353,6 +353,7 @@ export default function App() {
   const [localSubtitle, setLocalSubtitle] = useState('');
   const [localDetails, setLocalDetails] = useState('');
   const [localNotes, setLocalNotes] = useState('');
+  const [editingTemplate, setEditingTemplate] = useState<{ id: string; name: string; hours: string } | null>(null);
   const [clipboard, setClipboard] = useState<{ nodes: Node<TaskData>[]; edges: Edge[] } | null>(null);
   const [lastClickPos, setLastClickPos] = useState<{ x: number; y: number } | null>(null);
   const flowRef = useRef<HTMLDivElement>(null);
@@ -1221,12 +1222,11 @@ export default function App() {
   };
 
   // Propagate subtitle, details, notes down predecessor chain
-  const propagateDownChain = (nodeId: string) => {
+  const propagateDownChain = (nodeId: string, field: 'subtitle' | 'details' | 'notes') => {
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) return;
-    const subtitle = node.data.subtitle;
-    const details = node.data.details;
-    const notes = node.data.notes;
+    const value = node.data[field];
+    if (!value) return;
     // Build successor map from predecessor edges
     const predEdges = edges.filter((e) => (e.data as any)?.kind !== 'priority');
     const successors: Record<string, string[]> = {};
@@ -1255,9 +1255,7 @@ export default function App() {
           ...n,
           data: {
             ...n.data,
-            subtitle: subtitle || n.data.subtitle,
-            details: details || n.data.details,
-            notes: notes || n.data.notes,
+            [field]: value,
           },
         };
       })
@@ -2258,12 +2256,22 @@ export default function App() {
                       placeholder="Status notes..."
                       style={{ width: '100%', height: 80, margin: '4px 0 12px', resize: 'vertical' }}
                     />
-                    <button
-                      onClick={() => propagateDownChain(selectedId)}
-                      style={{ width: '100%', margin: '4px 0 12px', background: '#0ea5e9', color: 'white' }}
-                    >
-                      Propagate to Successors
-                    </button>
+                    <div style={{ display: 'flex', gap: 4, margin: '4px 0 12px' }}>
+                      <select id="propagateField" defaultValue="subtitle" style={{ flex: 1 }} onMouseDown={focusAndStop} onKeyDown={stopKey}>
+                        <option value="subtitle">Subtitle</option>
+                        <option value="details">Details</option>
+                        <option value="notes">Notes</option>
+                      </select>
+                      <button
+                        onClick={() => {
+                          const sel = document.getElementById('propagateField') as HTMLSelectElement;
+                          propagateDownChain(selectedId, (sel?.value || 'subtitle') as 'subtitle' | 'details' | 'notes');
+                        }}
+                        style={{ background: '#0ea5e9', color: 'white' }}
+                      >
+                        Propagate
+                      </button>
+                    </div>
                     <label>Task Allocation % (overrides person default)</label>
                     <input
                       type="number"
@@ -3446,8 +3454,16 @@ export default function App() {
             {templates.map((tmpl) => (
               <div key={tmpl.id} style={{ marginBottom: 8 }}>
                 <input
-                  value={tmpl.name}
-                  onChange={(e) => { pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: e.target.value } : x)); }}
+                  value={editingTemplate?.id === tmpl.id ? editingTemplate.name : tmpl.name}
+                  onFocus={() => setEditingTemplate({ id: tmpl.id, name: tmpl.name, hours: String(tmpl.estimatedHours) })}
+                  onChange={(e) => setEditingTemplate((prev) => prev && prev.id === tmpl.id ? { ...prev, name: e.target.value } : prev)}
+                  onBlur={() => {
+                    if (editingTemplate?.id === tmpl.id && editingTemplate.name !== tmpl.name) {
+                      pushHistory();
+                      setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, name: editingTemplate.name } : x));
+                    }
+                    setEditingTemplate(null);
+                  }}
                   onMouseDown={focusAndStop}
                   onKeyDown={stopKey}
                 />
@@ -3455,10 +3471,18 @@ export default function App() {
                   type="number"
                   step="0.25"
                   min="0"
-                  value={tmpl.estimatedHours}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    pushHistory(); setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: v === '' ? 0 : Number(v) } : x));
+                  value={editingTemplate?.id === tmpl.id ? editingTemplate.hours : tmpl.estimatedHours}
+                  onFocus={() => setEditingTemplate({ id: tmpl.id, name: tmpl.name, hours: String(tmpl.estimatedHours) })}
+                  onChange={(e) => setEditingTemplate((prev) => prev && prev.id === tmpl.id ? { ...prev, hours: e.target.value } : prev)}
+                  onBlur={() => {
+                    if (editingTemplate?.id === tmpl.id) {
+                      const num = editingTemplate.hours === '' ? 0 : Number(editingTemplate.hours);
+                      if (num !== tmpl.estimatedHours) {
+                        pushHistory();
+                        setTemplates((ts) => ts.map((x) => x.id === tmpl.id ? { ...x, estimatedHours: num } : x));
+                      }
+                    }
+                    setEditingTemplate(null);
                   }}
                   onMouseDown={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
