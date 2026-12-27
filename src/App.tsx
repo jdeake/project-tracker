@@ -577,13 +577,12 @@ export default function App() {
     return () => { cancelled = true; };
   }, []);
 
-  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, hours: number): number => {
-    if (!person || !rate || !hours) return 0;
+  const getTaskCost = (taskNode: Node<TaskData> | undefined, person: Person | undefined, rate: number, totalHours: number): number => {
+    if (!person || !Number.isFinite(rate) || !Number.isFinite(totalHours) || totalHours <= 0) return 0;
     const alloc = taskNode?.data.allocation != null && taskNode.data.allocation > 0
       ? taskNode.data.allocation
       : (person.defaultAllocation ?? 1);
-    const instances = taskNode?.data.instances ?? 1;
-    return rate * hours * alloc * instances * (taskNode?.data.durationMultiplier ?? 1);
+    return rate * totalHours * alloc;
   };
 
   const getLiveHours = useCallback((node: Node<TaskData>): number => {
@@ -851,11 +850,12 @@ export default function App() {
       .reduce((sum, t) => {
         const personId = getEffectivePerson(t.id);
         const rate = getRate(personId);
-        const hours = getLiveHours(t);
+        const baseHours = getLiveHours(t);
         const person = people.find((p) => p.id === personId);
-        if (!rate || !hours || !person) return sum;
+        if (!rate || !baseHours || !person) return sum;
         const taskNode = nodes.find((n) => n.id === t.id);
-        return sum + getTaskCost(taskNode, person, rate, hours);
+        const totalHours = baseHours * (t.data.instances ?? 1) * (t.data.durationMultiplier ?? 1);
+        return sum + getTaskCost(taskNode, person, rate, totalHours);
       }, 0);
   }, [nodesKey, people, departments, getEffectivePerson, getLiveHours]);
 
@@ -1474,16 +1474,43 @@ export default function App() {
         const parallel = Math.max(1, tmpl?.parallelInstances ?? node.data.parallelInstances ?? 1);
         const isParallel = parallel > 1;
         const pctComplete = node.data.percentComplete ?? 0;
-        // 100% complete: consume no capacity; schedule reflows around it
-        let hoursLeft = pctComplete >= 100 ? 0 : baseHours * instances * durMult;
-        // For completed tasks, prefer completedDate, then startDate
-        const completedStartDate = pctComplete >= 100
-          ? (node.data.completedDate || node.data.startDate || null)
-          : null;
         const alloc = node.data.allocation != null && node.data.allocation > 0
           ? node.data.allocation
           : (person?.defaultAllocation ?? 1);
         const dailyCap = 8 * Math.max(alloc, 0.1);
+
+        // Completed tasks: exit early using completedDate, do not consume capacity or affect successors
+        if (pctComplete >= 100) {
+          const completedDate = node.data.completedDate;
+          if (completedDate) {
+            finishMap[node.id] = {
+              date: completedDate,
+              offsetHours: dailyCap,
+              dayCapacity: dailyCap,
+              fraction: 1,
+            };
+          }
+          const liveName = getLiveLabel(node);
+          const displayLabel = node.data.subtitle
+            ? `${liveName} [${node.data.subtitle}]`
+            : liveName;
+          result.push({
+            id: node.id,
+            label: displayLabel,
+            workPackage: getWorkPackageName(node.id),
+            personId,
+            start: completedDate || '',
+            finish: completedDate || '',
+            hours: baseHours * instances * durMult,
+            pct: 100,
+            daySlices: [],
+          });
+          done.add(node.id);
+          scheduledAny = true;
+          break;
+        }
+
+        let hoursLeft = baseHours * instances * durMult;
 
         // Latest predecessor finish wins (date + fraction of that day)
         let latestPredDate = cursor;
@@ -1500,10 +1527,11 @@ export default function App() {
         if (latestPredDate > cursor) {
           cursor = latestPredDate;
         }
-        // Apply block lag (working days after predecessor)
+        // Apply block lag only when there is a known predecessor finish
         const blockNode = nodes.find((n) => n.id === node.parentNode);
         const lagDays = blockNode?.data.lagDays || 0;
-        if (lagDays > 0 && latestPredDate >= cursor) {
+        const hasKnownPredecessor = [...(mustFinishBefore[node.id] || [])].some((pid) => finishMap[pid]);
+        if (lagDays > 0 && hasKnownPredecessor) {
           cursor = addWorking(cursor, lagDays);
         }
 
@@ -1558,9 +1586,8 @@ export default function App() {
             continue;
           }
           if (!start) {
-          // Completed tasks without a startDate should not pile up on today
-          start = completedStartDate || (pctComplete >= 100 ? '' : cursor);
-        }
+            start = cursor;
+          }
           const use = Math.min(hoursLeft, effectiveRemain);
           const offsetHours = effectiveOffset;
           daySlices.push({ date: cursor, hours: use, offsetHours, dayCapacity: dailyCap });
