@@ -369,6 +369,7 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileMenuRef = useRef<HTMLDivElement>(null);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const pushHistory = useCallback(() => {
     setHistory((h) => {
@@ -529,14 +530,22 @@ export default function App() {
   useEffect(() => {
     if (!hydrated) return;
     const data = { nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays };
-    if ((window as any).electronAPI?.saveData) {
-      (window as any).electronAPI.saveData(data);
-    }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch (e) {
-      console.warn('Could not save to localStorage', e);
-    }
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (e) {
+        console.warn('Could not save to localStorage', e);
+      }
+      try {
+        (window as any).electronAPI?.saveData?.(data);
+      } catch (e) {
+        console.error('Automatic save failed:', e);
+      }
+    }, 500);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
   }, [hydrated, nodes, edges, departments, people, templates, groups, templateWorkflows, baselines, customHolidays]);
 
   useEffect(() => {
@@ -797,14 +806,11 @@ export default function App() {
     return map;
   }, [edges]);
 
-  // Nodes signature excluding selection and position (so clicks/drags don't trigger reschedule or label recompute)
-  const nodesKeyRef = useRef('');
-  const nodesKey = useMemo(() => {
-    const key = nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|');
-    if (key === nodesKeyRef.current) return nodesKeyRef.current;
-    nodesKeyRef.current = key;
-    return key;
-  }, [nodes]);
+  // Nodes signature excluding selection (so clicks don't trigger reschedule)
+  const nodesKey = useMemo(() => 
+    nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
+    [nodes]
+  );
   // Compute labels only when data changes (not on drag)
   const nodeLabels = useMemo(() => {
     const map: Record<string, string> = {};
@@ -830,13 +836,12 @@ export default function App() {
     return map;
   }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
-  // Merge labels only when they change; reuse node object references otherwise
-  // This prevents React Flow from re-rendering every node on click/drag
+  // Memoize and reuse node references when label is unchanged
   const displayNodes = useMemo(() => {
     return nodes.map((n) => {
-      const newLabel = nodeLabels[n.id];
-      if (!newLabel || newLabel === n.data.label) return n; // same reference
-      return { ...n, data: { ...n.data, label: newLabel } };
+      const label = nodeLabels[n.id] ?? n.data.label;
+      if (label === n.data.label) return n;
+      return { ...n, data: { ...n.data, label } };
     });
   }, [nodes, nodeLabels]);
 
@@ -1713,7 +1718,7 @@ export default function App() {
     }
 
     return result;
-  }, [nodesKey, edges, people, templates, getEffectivePerson, getLiveHours, getLiveLabel, getWorkPackageName, allHolidays]);
+  }, [nodesKey, edges, people, templates, allHolidays]);
 
   const confirmCutBaseline = () => {
     const name = baselineName.trim() || `Baseline ${baselines.length + 1}`;
