@@ -797,11 +797,14 @@ export default function App() {
     return map;
   }, [edges]);
 
-  // Nodes signature excluding selection (so clicks don't trigger reschedule)
-  const nodesKey = useMemo(() => 
-    nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|'),
-    [nodes]
-  );
+  // Nodes signature excluding selection and position (so clicks/drags don't trigger reschedule or label recompute)
+  const nodesKeyRef = useRef('');
+  const nodesKey = useMemo(() => {
+    const key = nodes.map((n) => `${n.id}:${n.data.label}:${n.data.subtitle}:${n.data.details}:${n.data.notes}:${n.data.percentComplete}:${n.data.personId}:${n.data.estimatedHours}:${n.data.instances}:${n.data.durationMultiplier}:${n.data.allocation}:${n.data.startDate}:${n.parentNode}`).join('|');
+    if (key === nodesKeyRef.current) return nodesKeyRef.current;
+    nodesKeyRef.current = key;
+    return key;
+  }, [nodes]);
   // Compute labels only when data changes (not on drag)
   const nodeLabels = useMemo(() => {
     const map: Record<string, string> = {};
@@ -827,11 +830,15 @@ export default function App() {
     return map;
   }, [nodesKey, people, getEffectivePerson, getPercentComplete, predSuccMap, getLiveHours, getLiveLabel]);
 
-  // Merge labels with current nodes
-  const displayNodes = nodes.map((n) => ({
-    ...n,
-    data: { ...n.data, label: nodeLabels[n.id] || n.data.label },
-  }));
+  // Merge labels only when they change; reuse node object references otherwise
+  // This prevents React Flow from re-rendering every node on click/drag
+  const displayNodes = useMemo(() => {
+    return nodes.map((n) => {
+      const newLabel = nodeLabels[n.id];
+      if (!newLabel || newLabel === n.data.label) return n; // same reference
+      return { ...n, data: { ...n.data, label: newLabel } };
+    });
+  }, [nodes, nodeLabels]);
 
   const totalCost = useMemo(() => {
     return nodes
