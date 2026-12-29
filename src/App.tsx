@@ -75,6 +75,7 @@ type TemplateWorkflow = {
   id: string;
   name: string;
   templateIds: string[]; // ordered list of templates to drop
+  linkPredecessors?: boolean; // auto-link tasks 1→2→3... on drop
 };
 type TaskData = {
   label: string;
@@ -971,6 +972,23 @@ export default function App() {
     });
     if (newTasks.length > 0) {
       setNodes((nds) => nds.concat(newTasks));
+      // Create predecessor links from each task to the next (if enabled)
+      if (workflow.linkPredecessors && newTasks.length > 1) {
+        const newEdges: Edge[] = [];
+        for (let i = 0; i < newTasks.length - 1; i++) {
+          newEdges.push({
+            id: `e-${newTasks[i].id}-${newTasks[i + 1].id}`,
+            source: newTasks[i].id,
+            target: newTasks[i + 1].id,
+            type: 'smoothstep',
+            style: { stroke: '#222', strokeWidth: 2 },
+            markerEnd: { type: MarkerType.ArrowClosed },
+            zIndex: 1000,
+            data: { kind: 'predecessor' },
+          });
+        }
+        setEdges((eds) => [...eds, ...newEdges]);
+      }
       setTimeout(() => growToFit(parentId), 50);
     }
   };
@@ -3525,6 +3543,14 @@ export default function App() {
                   />
                   <button onClick={() => setTemplateWorkflows((wfs) => wfs.filter((x) => x.id !== wf.id))} style={{ background: '#dc2626', color: 'white', fontSize: 12 }}>Delete</button>
                 </div>
+                <label style={{ fontSize: 13, display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={!!wf.linkPredecessors}
+                    onChange={(e) => setTemplateWorkflows((wfs) => wfs.map((x) => x.id === wf.id ? { ...x, linkPredecessors: e.target.checked } : x))}
+                  />
+                  Auto-link predecessors (1 → 2 → 3...)
+                </label>
                 <div style={{ fontSize: 13, marginBottom: 6 }}>Templates (in order):</div>
                 {wf.templateIds.map((tid, idx) => {
                   return (
