@@ -469,7 +469,8 @@ export default function App() {
           const sel = nodes.find((n) => n.id === selectedId);
           if (sel) {
             if (rootKind === 'task' && sel.id.startsWith('block-')) newParent = sel.id;
-            if (rootKind === 'block' && sel.id.startsWith('phase-')) newParent = sel.id;
+            // Allow pasting a block into a phase or another block
+            if (rootKind === 'block' && (sel.id.startsWith('phase-') || sel.id.startsWith('block-'))) newParent = sel.id;
           }
         }
         // Position: if pasting into a parent, place inside it;
