@@ -981,9 +981,9 @@ export default function App() {
             source: newTasks[i].id,
             target: newTasks[i + 1].id,
             type: 'smoothstep',
-            style: { stroke: '#222', strokeWidth: 2 },
-            markerEnd: { type: MarkerType.ArrowClosed },
-            zIndex: 1000,
+            style: { stroke: '#222', strokeWidth: 2.5 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: '#222' },
+            zIndex: 2000,
             data: { kind: 'predecessor' },
           });
         }
