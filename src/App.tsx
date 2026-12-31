@@ -1377,6 +1377,7 @@ export default function App() {
     taskNodes.forEach((t) => computeLevel(t.id, new Set()));
 
     const finishMap: Record<string, { date: string; offsetHours: number; dayCapacity: number; fraction: number }> = {};
+    const lagApplied = new Set<string>(); // tracks blocks that have already had lag applied
     // Remaining hours available per person per day (key: personId|YYYY-MM-DD)
     const dayCapacity: Record<string, number> = {};
     const personNext: Record<string, string> = {};
@@ -1544,12 +1545,13 @@ export default function App() {
         if (latestPredDate > cursor) {
           cursor = latestPredDate;
         }
-        // Apply block lag only when there is a known predecessor finish
+        // Apply block lag only once per block, and only when there is a known predecessor
         const blockNode = nodes.find((n) => n.id === node.parentNode);
         const lagDays = blockNode?.data.lagDays || 0;
         const hasKnownPredecessor = [...(mustFinishBefore[node.id] || [])].some((pid) => finishMap[pid]);
-        if (lagDays > 0 && hasKnownPredecessor) {
+        if (lagDays > 0 && hasKnownPredecessor && blockNode && !lagApplied.has(blockNode.id)) {
           cursor = addWorking(cursor, lagDays);
+          lagApplied.add(blockNode.id);
         }
 
         // Walk forward day by day, consuming only remaining capacity
